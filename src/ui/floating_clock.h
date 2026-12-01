@@ -75,6 +75,9 @@ private:
     ID2D1SolidColorBrush* m_brushBorder = nullptr;
     ID2D1SolidColorBrush* m_brushText = nullptr;
     ID2D1SolidColorBrush* m_brushAccent = nullptr;
+    ID2D1SolidColorBrush* m_brushDivider = nullptr;
+    D2D1_COLOR_F m_cachedTextColor{0.06f, 0.09f, 0.16f, 1.0f};
+    bool m_hasRenderedOnce = false;
 
     // 当前显示状态
     int64_t m_currentSeconds = 25 * 60;

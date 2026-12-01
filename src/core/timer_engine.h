@@ -40,7 +40,9 @@ public:
     // 周期轮询推进（由主 UI 循环或定时器每 100~250ms 调用）
     void Update();
 
-    // 状态查询
+    // 状态查询与默认待机时长同步
+    void SetDefaultDuration(int64_t durationSeconds);
+    int64_t GetDefaultDuration() const { return m_defaultDurationSeconds; }
     TimerState GetState() const { return m_state; }
     int64_t GetRemainingSeconds() const;
     int64_t GetElapsedSeconds() const;
@@ -68,6 +70,7 @@ private:
     std::atomic<TimerState> m_state{TimerState::Idle};
 
     int64_t m_currentCategoryId = 1;
+    int64_t m_defaultDurationSeconds = 25 * 60; // 待机时显示的默认/上次设定时长
     int64_t m_plannedDuration = 0;       // 计划学习秒数
     int64_t m_studyStartTime = 0;        // Unix 秒
 

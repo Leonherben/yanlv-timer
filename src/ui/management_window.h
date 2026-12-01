@@ -19,6 +19,7 @@ public:
     bool IsVisible() const;
 
     void RefreshAll();
+    HBRUSH GetMediaPathBrush() const { return m_hBrushMediaPath; }
 
     // 绘制与状态公开字段（供自定义子窗口过程访问）
     HFONT m_hFont = nullptr;         // 14px 正文
@@ -72,6 +73,7 @@ private:
     HBRUSH m_hBrushAccent = nullptr;   // #4164DE 皇家蓝强调色
     HBRUSH m_hBrushBorder = nullptr;   // #E2E8F0 边框
     HBRUSH m_hBrushCardSub = nullptr;  // #F1F5F9 辅助浅灰底
+    HBRUSH m_hBrushMediaPath = nullptr;// #F8FAFC 媒体路径文本框底
     HPEN m_hPenBorder = nullptr;
 
     // 现代顶部切换标签与窗口控制
@@ -129,6 +131,8 @@ private:
 
     std::vector<Category> m_cachedCategories;
     std::vector<StudyRecord> m_cachedRecords;
+    int64_t m_selectedFilterCategoryId = 0;
+    bool m_tooltipRegistered = false;
 };
 
 } // namespace yanlv

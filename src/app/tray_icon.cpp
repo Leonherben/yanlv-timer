@@ -41,7 +41,8 @@ void TrayIcon::Remove() {
 }
 
 void TrayIcon::UpdateTooltip(const std::wstring& tooltip) {
-    if (!m_installed) return;
+    if (!m_installed || tooltip == m_lastTooltip) return;
+    m_lastTooltip = tooltip;
     wcscpy_s(m_nid.szTip, tooltip.c_str());
     m_nid.uFlags = NIF_TIP;
     Shell_NotifyIconW(NIM_MODIFY, &m_nid);

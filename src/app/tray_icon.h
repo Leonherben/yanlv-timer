@@ -24,6 +24,7 @@ private:
 
     NOTIFYICONDATAW m_nid{};
     bool m_installed = false;
+    std::wstring m_lastTooltip;
 };
 
 } // namespace yanlv

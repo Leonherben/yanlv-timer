@@ -23,7 +23,9 @@ namespace {
 const wchar_t* const SINGLE_INSTANCE_MUTEX = L"Global\\YanlvTimer_SingleInstance_Mutex";
 const wchar_t* const HIDDEN_MSG_WINDOW_CLASS = L"YanlvMessageWindowClass";
 constexpr UINT WM_TRAY_CALLBACK = WM_USER + 101;
+constexpr UINT WM_APP_BREAK_PROMPT = WM_APP + 1;
 constexpr UINT_PTR TIMER_ID_ENGINE_TICK = 1001;
+bool g_breakPromptOpen = false;
 
 enum TrayMenuId {
     ID_TRAY_TOGGLE_CLOCK = 4001,
@@ -55,6 +57,20 @@ LRESULT CALLBACK MessageWindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
     case WM_TIMER: {
         if (wParam == TIMER_ID_ENGINE_TICK) {
             TimerEngine::Instance().Update();
+        }
+        return 0;
+    }
+    case WM_APP_BREAK_PROMPT: {
+        if (!g_breakPromptOpen && TimerEngine::Instance().GetState() == TimerState::BreakPending) {
+            g_breakPromptOpen = true;
+            int res = MessageBoxW(
+                FloatingClock::Instance().GetHwnd(),
+                L"太棒了，本轮学习已顺利完成！\n是否立即开启五分钟全屏放松休息？",
+                L"学习完成提醒",
+                MB_YESNO | MB_ICONQUESTION | MB_TOPMOST
+            );
+            g_breakPromptOpen = false;
+            TimerEngine::Instance().ConfirmBreak(res == IDYES);
         }
         return 0;
     }
@@ -182,7 +198,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
     yanlv::Repository::Instance().LoadConfig(config);
 
     // 5. 初始化核心计时引擎与状态恢复
-    yanlv::TimerEngine::Instance().Initialize();
+    auto& engine = yanlv::TimerEngine::Instance();
+    engine.Initialize();
+    engine.SetDefaultDuration(config.lastDurationSeconds);
 
     // 6. 创建全局消息宿主窗口
     WNDCLASSEXW wcMsg{};
@@ -239,8 +257,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
     });
 
     // 10. 绑定计时器事件响应
-    auto& engine = yanlv::TimerEngine::Instance();
-
     engine.SetOnTick([&](int64_t remaining, int64_t /*elapsed*/) {
         yanlv::TimerState st = engine.GetState();
         clock.UpdateDisplay(remaining, st);
@@ -266,7 +282,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
     });
 
     engine.SetOnStateChange([&](yanlv::TimerState /*oldState*/, yanlv::TimerState newState) {
-        int64_t rem = engine.GetRemainingSeconds();
+        int64_t rem = (newState == yanlv::TimerState::Idle)
+            ? engine.GetDefaultDuration()
+            : engine.GetRemainingSeconds();
         clock.UpdateDisplay(rem, newState);
 
         if (newState == yanlv::TimerState::Breaking) {
@@ -277,26 +295,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
         }
     });
 
-    engine.SetOnBreakPrompt([&]() {
-        // 提醒模式下倒计时结束：弹窗询问用户是否休息
-        int res = MessageBoxW(
-            clock.GetHwnd(),
-            L"太棒了，本轮学习已顺利完成！\n是否立即开启五分钟全屏放松休息？",
-            L"学习完成提醒",
-            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST
-        );
-
-        if (res == IDYES) {
-            engine.ConfirmBreak(true);
-        } else {
-            engine.ConfirmBreak(false);
-        }
+    engine.SetOnBreakPrompt([hMsgWnd]() {
+        // 异步投递消息弹窗，避免阻塞 WM_TIMER 及持锁重入
+        PostMessageW(hMsgWnd, yanlv::WM_APP_BREAK_PROMPT, 0, 0);
     });
 
     engine.SetOnBreakFinished([&]() {
         yanlv::BreakFullscreen::Instance().CloseBreak();
         clock.Show();
-        clock.UpdateDisplay(25 * 60, yanlv::TimerState::Idle);
+        clock.UpdateDisplay(engine.GetDefaultDuration(), yanlv::TimerState::Idle);
     });
 
     // 11. 启动引擎驱动定时器 (150ms 轮询)

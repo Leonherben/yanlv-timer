@@ -4,6 +4,7 @@
 #include "src/core/timer_engine.h"
 #include "src/db/repository.h"
 #include "src/utils/updater.h"
+#include "src/utils/win_utils.h"
 #include <windowsx.h>
 #include <cwchar>
 #include <algorithm>
@@ -45,6 +46,7 @@ FloatingClock::~FloatingClock() {
     if (m_brushBorder) m_brushBorder->Release();
     if (m_brushText) m_brushText->Release();
     if (m_brushAccent) m_brushAccent->Release();
+    if (m_brushDivider) m_brushDivider->Release();
     if (m_textFormatTime) m_textFormatTime->Release();
     if (m_textFormatStatus) m_textFormatStatus->Release();
 
@@ -128,6 +130,7 @@ void FloatingClock::RecreateBitmapAndTarget(int width, int height) {
     if (m_brushBorder) { m_brushBorder->Release(); m_brushBorder = nullptr; }
     if (m_brushText) { m_brushText->Release(); m_brushText = nullptr; }
     if (m_brushAccent) { m_brushAccent->Release(); m_brushAccent = nullptr; }
+    if (m_brushDivider) { m_brushDivider->Release(); m_brushDivider = nullptr; }
     if (m_dcRenderTarget) { m_dcRenderTarget->Release(); m_dcRenderTarget = nullptr; }
 
     if (m_hBitmap) { DeleteObject(m_hBitmap); m_hBitmap = nullptr; }
@@ -168,6 +171,7 @@ void FloatingClock::RecreateBitmapAndTarget(int width, int height) {
             m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.80f, 0.83f, 0.88f, 0.85f), &m_brushBorder);
             m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.09f, 0.16f, 1.0f), &m_brushText);
             m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.14f, 0.39f, 0.92f, 1.0f), &m_brushAccent);
+            m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.85f, 0.88f, 0.92f, 0.80f), &m_brushDivider);
 
             m_textFormatTime = D2DRenderer::Instance().CreateTextFormat(
                 L"Segoe UI", static_cast<float>(m_fontSize), DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER
@@ -225,7 +229,6 @@ void FloatingClock::SetPosition(int x, int y) {
             m_posX, m_posY, 0, 0,
             SWP_NOSIZE | SWP_NOACTIVATE
         );
-        Render();
     }
 }
 
@@ -248,19 +251,16 @@ void FloatingClock::SetAlwaysOnTop(bool onTop) {
 
 namespace {
 D2D1_COLOR_F HexToD2DColor(const std::string& hex) {
-    if (hex.size() >= 7 && hex[0] == '#') {
-        unsigned int r = 15, g = 23, b = 42;
-        if (sscanf_s(hex.c_str() + 1, "%02x%02x%02x", &r, &g, &b) == 3) {
-            return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, 1.0f);
-        }
-    }
-    return D2D1::ColorF(0.06f, 0.09f, 0.16f, 1.0f); // 极简曜石黑 #0F172A
+    unsigned int r = 15, g = 23, b = 42;
+    utils::ParseHexRgb(hex, r, g, b);
+    return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, 1.0f);
 }
 } // namespace
 
 void FloatingClock::UpdateDisplay(int64_t remainingSeconds, TimerState state) {
-    m_currentSeconds = remainingSeconds;
-    m_currentState = state;
+    std::wstring newTimeString;
+    std::wstring newStatusString;
+    D2D1_COLOR_F accentColor = D2D1::ColorF(0.14f, 0.39f, 0.92f, 1.0f);
 
     if (state == TimerState::Idle && m_showRealTimeWhenIdle) {
         auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
@@ -268,9 +268,9 @@ void FloatingClock::UpdateDisplay(int64_t remainingSeconds, TimerState state) {
         localtime_s(&localTm, &now);
         wchar_t buf[32];
         swprintf_s(buf, L"%02d:%02d:%02d", localTm.tm_hour, localTm.tm_min, localTm.tm_sec);
-        m_timeString = buf;
-        m_statusString = L"CLOCK";
-        if (m_brushAccent) m_brushAccent->SetColor(D2D1::ColorF(0.14f, 0.39f, 0.92f, 1.0f)); // #2563EB
+        newTimeString = buf;
+        newStatusString = L"CLOCK";
+        accentColor = D2D1::ColorF(0.14f, 0.39f, 0.92f, 1.0f); // #2563EB
     } else {
         int64_t hrs = remainingSeconds / 3600;
         int64_t mins = (remainingSeconds % 3600) / 60;
@@ -282,32 +282,49 @@ void FloatingClock::UpdateDisplay(int64_t remainingSeconds, TimerState state) {
         } else {
             swprintf_s(buf, L"%02lld:%02lld", mins, secs);
         }
-        m_timeString = buf;
+        newTimeString = buf;
 
         switch (state) {
         case TimerState::Idle:
-            m_statusString = L"IDLE";
-            if (m_brushAccent) m_brushAccent->SetColor(D2D1::ColorF(0.23f, 0.51f, 0.96f, 1.0f)); // #3B82F6
+            newStatusString = L"IDLE";
+            accentColor = D2D1::ColorF(0.23f, 0.51f, 0.96f, 1.0f); // #3B82F6
             break;
         case TimerState::Studying:
-            m_statusString = L"FOCUS";
-            if (m_brushAccent) m_brushAccent->SetColor(D2D1::ColorF(0.14f, 0.39f, 0.92f, 1.0f)); // #2563EB
+            newStatusString = L"FOCUS";
+            accentColor = D2D1::ColorF(0.14f, 0.39f, 0.92f, 1.0f); // #2563EB
             break;
         case TimerState::Paused:
-            m_statusString = L"PAUSE";
-            if (m_brushAccent) m_brushAccent->SetColor(D2D1::ColorF(0.92f, 0.55f, 0.10f, 1.0f)); // #EA580C
+            newStatusString = L"PAUSE";
+            accentColor = D2D1::ColorF(0.92f, 0.55f, 0.10f, 1.0f); // #EA580C
             break;
         case TimerState::BreakPending:
-            m_statusString = L"BREAK";
-            if (m_brushAccent) m_brushAccent->SetColor(D2D1::ColorF(0.224f, 0.773f, 0.733f, 1.0f)); // #39C5BB
+            newStatusString = L"BREAK";
+            accentColor = D2D1::ColorF(0.224f, 0.773f, 0.733f, 1.0f); // #39C5BB
             break;
         case TimerState::Breaking:
-            m_statusString = L"REST";
-            if (m_brushAccent) m_brushAccent->SetColor(D2D1::ColorF(0.224f, 0.773f, 0.733f, 1.0f)); // #39C5BB
+            newStatusString = L"REST";
+            accentColor = D2D1::ColorF(0.224f, 0.773f, 0.733f, 1.0f); // #39C5BB
             break;
         }
     }
 
+    bool contentChanged = !m_hasRenderedOnce
+                       || state != m_currentState
+                       || newTimeString != m_timeString
+                       || newStatusString != m_statusString;
+
+    m_currentSeconds = remainingSeconds;
+    m_currentState = state;
+    m_timeString = std::move(newTimeString);
+    m_statusString = std::move(newStatusString);
+
+    if (!contentChanged) {
+        return;
+    }
+
+    if (m_brushAccent) {
+        m_brushAccent->SetColor(accentColor);
+    }
     EnsureTopmost();
     Render();
 }
@@ -356,21 +373,19 @@ void FloatingClock::Render() {
 
     // 绘制精致浅色竖向分隔线
     float sepX = dotX + 6.0f + statusW + 6.0f;
-    ID2D1SolidColorBrush* dividerBrush = nullptr;
-    m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.85f, 0.88f, 0.92f, (std::min)(0.80f, bgAlpha * 0.80f)), &dividerBrush);
-    if (dividerBrush) {
+    if (m_brushDivider) {
+        m_brushDivider->SetColor(D2D1::ColorF(0.85f, 0.88f, 0.92f, (std::min)(0.80f, bgAlpha * 0.80f)));
         m_dcRenderTarget->DrawLine(
             D2D1::Point2F(sepX, 15.0f),
             D2D1::Point2F(sepX, static_cast<float>(m_height) - 15.0f),
-            dividerBrush,
+            m_brushDivider,
             1.0f
         );
-        dividerBrush->Release();
     }
 
     // 绘制时间文本 (居右侧高对比度数字)
     if (m_brushText) {
-        m_brushText->SetColor(HexToD2DColor(m_textColorHex));
+        m_brushText->SetColor(m_cachedTextColor);
     }
     D2D1_RECT_F timeRect = D2D1::RectF(sepX + 4.0f, 2.0f, static_cast<float>(m_width) - 8.0f, static_cast<float>(m_height) - 2.0f);
     m_dcRenderTarget->DrawText(
@@ -382,6 +397,7 @@ void FloatingClock::Render() {
     );
 
     m_dcRenderTarget->EndDraw();
+    m_hasRenderedOnce = true;
 
     // 更新分层窗口
     POINT ptSrc{0, 0};
@@ -402,6 +418,7 @@ void FloatingClock::ApplyConfig(const AppConfig& config) {
     if (m_textColorHex.empty()) {
         m_textColorHex = "#0F172A"; // 极简白主题下默认高对比曜石黑
     }
+    m_cachedTextColor = HexToD2DColor(m_textColorHex);
     m_showRealTimeWhenIdle = config.showRealTimeWhenIdle;
     SetAlwaysOnTop(config.alwaysOnTop);
 
@@ -413,6 +430,7 @@ void FloatingClock::ApplyConfig(const AppConfig& config) {
     else if (m_fontSize == 32) { targetW = 258; targetH = 68; }
 
     RecreateBitmapAndTarget(targetW, targetH);
+    m_hasRenderedOnce = false;
     UpdateDisplay(m_currentSeconds, m_currentState);
 }
 

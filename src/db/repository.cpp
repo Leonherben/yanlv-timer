@@ -1,30 +1,16 @@
 #include "src/db/repository.h"
 #include "src/db/sqlite3.h"
+#include "src/utils/win_utils.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <algorithm>
 #include <ctime>
 #include <sstream>
 
 namespace yanlv {
 
 namespace {
-
-std::string WideToUtf8(const std::wstring& wstr) {
-    if (wstr.empty()) return {};
-    int size = WideCharToMultiByte(CP_UTF8, 0, wstr.data(), static_cast<int>(wstr.size()), nullptr, 0, nullptr, nullptr);
-    std::string result(size, 0);
-    WideCharToMultiByte(CP_UTF8, 0, wstr.data(), static_cast<int>(wstr.size()), result.data(), size, nullptr, nullptr);
-    return result;
-}
-
-std::wstring Utf8ToWide(const std::string& str) {
-    if (str.empty()) return {};
-    int size = MultiByteToWideChar(CP_UTF8, 0, str.data(), static_cast<int>(str.size()), nullptr, 0);
-    std::wstring result(size, 0);
-    MultiByteToWideChar(CP_UTF8, 0, str.data(), static_cast<int>(str.size()), result.data(), size);
-    return result;
-}
 
 int64_t GetTodayStartTimestamp() {
     auto now = std::time(nullptr);
@@ -34,6 +20,41 @@ int64_t GetTodayStartTimestamp() {
     tmNow.tm_min = 0;
     tmNow.tm_sec = 0;
     return static_cast<int64_t>(std::mktime(&tmNow));
+}
+
+bool TryParseInt64(const std::string& s, int64_t& out) {
+    if (s.empty()) return false;
+    try {
+        size_t idx = 0;
+        long long val = std::stoll(s, &idx);
+        if (idx != s.size()) return false;
+        out = static_cast<int64_t>(val);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool TryParseInt(const std::string& s, int& out) {
+    int64_t val = 0;
+    if (!TryParseInt64(s, val)) return false;
+    out = static_cast<int>(val);
+    return true;
+}
+
+bool UpsertSetting(sqlite3* db, const std::string& key, const std::string& val) {
+    const char* sql =
+        "INSERT INTO settings (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        return false;
+    }
+    sqlite3_bind_text(stmt, 1, key.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, val.c_str(), -1, SQLITE_TRANSIENT);
+    bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+    sqlite3_finalize(stmt);
+    return ok;
 }
 
 } // namespace
@@ -62,7 +83,7 @@ bool Repository::Initialize(const std::wstring& dbPath) {
         m_db = nullptr;
     }
 
-    std::string utf8Path = WideToUtf8(dbPath);
+    std::string utf8Path = utils::WideToUtf8(dbPath);
     int rc = sqlite3_open_v2(utf8Path.c_str(), &m_db, 
                              SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);
     if (rc != SQLITE_OK) {
@@ -137,7 +158,7 @@ std::vector<Category> Repository::GetAllCategories() {
             Category cat;
             cat.id = sqlite3_column_int64(stmt, 0);
             const char* nameText = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-            if (nameText) cat.name = Utf8ToWide(nameText);
+            if (nameText) cat.name = utils::Utf8ToWide(nameText);
             cat.createdAt = sqlite3_column_int64(stmt, 2);
             result.push_back(cat);
         }
@@ -154,7 +175,7 @@ int64_t Repository::AddCategory(const std::wstring& name) {
     sqlite3_stmt* stmt = nullptr;
     int64_t newId = -1;
     if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        std::string utf8Name = WideToUtf8(name);
+        std::string utf8Name = utils::WideToUtf8(name);
         sqlite3_bind_text(stmt, 1, utf8Name.c_str(), -1, SQLITE_TRANSIENT);
         if (sqlite3_step(stmt) == SQLITE_DONE) {
             newId = sqlite3_last_insert_rowid(m_db);
@@ -172,10 +193,10 @@ bool Repository::UpdateCategoryName(int64_t id, const std::wstring& newName) {
     sqlite3_stmt* stmt = nullptr;
     bool success = false;
     if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        std::string utf8Name = WideToUtf8(newName);
+        std::string utf8Name = utils::WideToUtf8(newName);
         sqlite3_bind_text(stmt, 1, utf8Name.c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_int64(stmt, 2, id);
-        success = (sqlite3_step(stmt) == SQLITE_DONE);
+        success = (sqlite3_step(stmt) == SQLITE_DONE) && (sqlite3_changes(m_db) > 0);
         sqlite3_finalize(stmt);
     }
     return success;
@@ -185,40 +206,44 @@ bool Repository::DeleteCategory(int64_t id) {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_db || id <= 1) return false; // 默认类别 1 ("未分类") 绝不允许删除
 
-    sqlite3_exec(m_db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr);
+    if (sqlite3_exec(m_db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        return false;
+    }
+
+    auto execBindId = [this, id](const char* sql, int* outChanges = nullptr) -> bool {
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            return false;
+        }
+        sqlite3_bind_int64(stmt, 1, id);
+        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        if (ok && outChanges) {
+            *outChanges = sqlite3_changes(m_db);
+        }
+        sqlite3_finalize(stmt);
+        return ok;
+    };
 
     // 1. 将原先属于该类别的所有历史学习记录安全迁移重置为“未分类”(id=1)
-    const char* reassignSql = "UPDATE records SET category_id = 1 WHERE category_id = ?;";
-    sqlite3_stmt* stmtReassign = nullptr;
-    if (sqlite3_prepare_v2(m_db, reassignSql, -1, &stmtReassign, nullptr) == SQLITE_OK) {
-        sqlite3_bind_int64(stmtReassign, 1, id);
-        sqlite3_step(stmtReassign);
-        sqlite3_finalize(stmtReassign);
-    }
-
     // 2. 如果 active_session 暂存会话正在专注该类别，重置为 1
-    const char* sessionSql = "UPDATE active_session SET category_id = 1 WHERE category_id = ?;";
-    sqlite3_stmt* stmtSession = nullptr;
-    if (sqlite3_prepare_v2(m_db, sessionSql, -1, &stmtSession, nullptr) == SQLITE_OK) {
-        sqlite3_bind_int64(stmtSession, 1, id);
-        sqlite3_step(stmtSession);
-        sqlite3_finalize(stmtSession);
-    }
-
     // 3. 从 categories 表中删除该类别
-    const char* delSql = "DELETE FROM categories WHERE id = ?;";
-    sqlite3_stmt* stmtDel = nullptr;
-    bool success = false;
-    if (sqlite3_prepare_v2(m_db, delSql, -1, &stmtDel, nullptr) == SQLITE_OK) {
-        sqlite3_bind_int64(stmtDel, 1, id);
-        success = (sqlite3_step(stmtDel) == SQLITE_DONE);
-        sqlite3_finalize(stmtDel);
+    int deletedRows = 0;
+    bool ok = execBindId("UPDATE records SET category_id = 1 WHERE category_id = ?;")
+           && execBindId("UPDATE active_session SET category_id = 1 WHERE category_id = ?;")
+           && execBindId("DELETE FROM categories WHERE id = ?;", &deletedRows)
+           && (deletedRows > 0);
+
+    if (!ok) {
+        sqlite3_exec(m_db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return false;
     }
 
-    sqlite3_exec(m_db, "COMMIT;", nullptr, nullptr, nullptr);
+    if (sqlite3_exec(m_db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        sqlite3_exec(m_db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return false;
+    }
     sqlite3_wal_checkpoint_v2(m_db, nullptr, SQLITE_CHECKPOINT_PASSIVE, nullptr, nullptr);
-
-    return success;
+    return true;
 }
 
 std::wstring Repository::GetCategoryName(int64_t id) {
@@ -232,7 +257,7 @@ std::wstring Repository::GetCategoryName(int64_t id) {
         sqlite3_bind_int64(stmt, 1, id);
         if (sqlite3_step(stmt) == SQLITE_ROW) {
             const char* text = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-            if (text) name = Utf8ToWide(text);
+            if (text) name = utils::Utf8ToWide(text);
         }
         sqlite3_finalize(stmt);
     }
@@ -273,7 +298,7 @@ bool Repository::UpdateRecordCategory(int64_t recordId, int64_t newCategoryId) {
     if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
         sqlite3_bind_int64(stmt, 1, newCategoryId);
         sqlite3_bind_int64(stmt, 2, recordId);
-        success = (sqlite3_step(stmt) == SQLITE_DONE);
+        success = (sqlite3_step(stmt) == SQLITE_DONE) && (sqlite3_changes(m_db) > 0);
         sqlite3_finalize(stmt);
     }
     return success;
@@ -288,7 +313,7 @@ bool Repository::DeleteRecord(int64_t recordId) {
     bool success = false;
     if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
         sqlite3_bind_int64(stmt, 1, recordId);
-        success = (sqlite3_step(stmt) == SQLITE_DONE);
+        success = (sqlite3_step(stmt) == SQLITE_DONE) && (sqlite3_changes(m_db) > 0);
         sqlite3_finalize(stmt);
     }
     return success;
@@ -322,7 +347,7 @@ std::vector<StudyRecord> Repository::GetRecords(int64_t categoryIdFilter, int li
             rec.id = sqlite3_column_int64(stmt, 0);
             rec.categoryId = sqlite3_column_int64(stmt, 1);
             const char* catName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
-            rec.categoryName = catName ? Utf8ToWide(catName) : L"未分类";
+            rec.categoryName = catName ? utils::Utf8ToWide(catName) : L"未分类";
             rec.startTime = sqlite3_column_int64(stmt, 3);
             rec.endTime = sqlite3_column_int64(stmt, 4);
             rec.plannedDuration = sqlite3_column_int64(stmt, 5);
@@ -384,7 +409,7 @@ std::vector<CategoryStatistics> Repository::GetCategoryStatistics() {
             CategoryStatistics item;
             item.categoryId = sqlite3_column_int64(stmt, 0);
             const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-            item.categoryName = name ? Utf8ToWide(name) : L"未分类";
+            item.categoryName = name ? utils::Utf8ToWide(name) : L"未分类";
             item.totalDurationSeconds = sqlite3_column_int64(stmt, 2);
             item.totalCount = sqlite3_column_int64(stmt, 3);
             result.push_back(item);
@@ -503,15 +528,27 @@ bool Repository::LoadConfig(AppConfig& config) {
             std::string sKey(key);
             std::string sVal(val);
             if (sKey == "break_mode") config.breakMode = (sVal == "auto" ? BreakMode::Auto : BreakMode::Remind);
-            else if (sKey == "last_duration") config.lastDurationSeconds = std::stoll(sVal);
-            else if (sKey == "last_category") config.lastCategoryId = std::stoll(sVal);
-            else if (sKey == "custom_media") config.customMediaPath = Utf8ToWide(sVal);
+            else if (sKey == "last_duration") {
+                int64_t dur = 0;
+                if (TryParseInt64(sVal, dur) && dur > 0) config.lastDurationSeconds = dur;
+            }
+            else if (sKey == "last_category") {
+                int64_t catId = 0;
+                if (TryParseInt64(sVal, catId) && catId > 0) config.lastCategoryId = catId;
+            }
+            else if (sKey == "custom_media") config.customMediaPath = utils::Utf8ToWide(sVal);
             else if (sKey == "video_muted") config.videoMuted = (sVal == "1");
-            else if (sKey == "clock_x") config.clockPosX = std::stoi(sVal);
-            else if (sKey == "clock_y") config.clockPosY = std::stoi(sVal);
+            else if (sKey == "clock_x") TryParseInt(sVal, config.clockPosX);
+            else if (sKey == "clock_y") TryParseInt(sVal, config.clockPosY);
             else if (sKey == "always_on_top") config.alwaysOnTop = (sVal == "1");
-            else if (sKey == "clock_opacity") config.clockOpacityPercent = std::stoi(sVal);
-            else if (sKey == "clock_font_size") config.clockFontSize = std::stoi(sVal);
+            else if (sKey == "clock_opacity") {
+                int op = config.clockOpacityPercent;
+                if (TryParseInt(sVal, op)) config.clockOpacityPercent = (std::clamp)(op, 0, 100);
+            }
+            else if (sKey == "clock_font_size") {
+                int fs = config.clockFontSize;
+                if (TryParseInt(sVal, fs) && fs > 0) config.clockFontSize = fs;
+            }
             else if (sKey == "clock_text_color") {
                 config.clockTextColor = sVal;
             }
@@ -529,37 +566,28 @@ bool Repository::SaveConfig(const AppConfig& config) {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_db) return false;
 
-    sqlite3_exec(m_db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr);
+    if (sqlite3_exec(m_db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        return false;
+    }
 
-    auto upsertSetting = [this](const std::string& key, const std::string& val) {
-        const char* sql = 
-            "INSERT INTO settings (key, value) VALUES (?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
-        sqlite3_stmt* stmt = nullptr;
-        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-            sqlite3_bind_text(stmt, 1, key.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(stmt, 2, val.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_step(stmt);
-            sqlite3_finalize(stmt);
-        }
-    };
+    bool ok = UpsertSetting(m_db, "break_mode", config.breakMode == BreakMode::Auto ? "auto" : "remind")
+           && UpsertSetting(m_db, "last_duration", std::to_string(config.lastDurationSeconds))
+           && UpsertSetting(m_db, "last_category", std::to_string(config.lastCategoryId))
+           && UpsertSetting(m_db, "custom_media", utils::WideToUtf8(config.customMediaPath))
+           && UpsertSetting(m_db, "video_muted", config.videoMuted ? "1" : "0")
+           && UpsertSetting(m_db, "clock_x", std::to_string(config.clockPosX))
+           && UpsertSetting(m_db, "clock_y", std::to_string(config.clockPosY))
+           && UpsertSetting(m_db, "always_on_top", config.alwaysOnTop ? "1" : "0")
+           && UpsertSetting(m_db, "clock_opacity", std::to_string(config.clockOpacityPercent))
+           && UpsertSetting(m_db, "clock_font_size", std::to_string(config.clockFontSize))
+           && UpsertSetting(m_db, "clock_text_color", config.clockTextColor)
+           && UpsertSetting(m_db, "show_real_time", config.showRealTimeWhenIdle ? "1" : "0");
 
-    upsertSetting("break_mode", config.breakMode == BreakMode::Auto ? "auto" : "remind");
-    upsertSetting("last_duration", std::to_string(config.lastDurationSeconds));
-    upsertSetting("last_category", std::to_string(config.lastCategoryId));
-    upsertSetting("custom_media", WideToUtf8(config.customMediaPath));
-    upsertSetting("video_muted", config.videoMuted ? "1" : "0");
-    upsertSetting("clock_x", std::to_string(config.clockPosX));
-    upsertSetting("clock_y", std::to_string(config.clockPosY));
-    upsertSetting("always_on_top", config.alwaysOnTop ? "1" : "0");
-    upsertSetting("clock_opacity", std::to_string(config.clockOpacityPercent));
-    upsertSetting("clock_font_size", std::to_string(config.clockFontSize));
-    upsertSetting("clock_text_color", config.clockTextColor);
-    upsertSetting("show_real_time", config.showRealTimeWhenIdle ? "1" : "0");
-
-    sqlite3_exec(m_db, "COMMIT;", nullptr, nullptr, nullptr);
+    if (!ok || sqlite3_exec(m_db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        sqlite3_exec(m_db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return false;
+    }
     sqlite3_wal_checkpoint_v2(m_db, nullptr, SQLITE_CHECKPOINT_PASSIVE, nullptr, nullptr);
-
     return true;
 }
 
@@ -567,28 +595,19 @@ bool Repository::SaveClockPosition(int x, int y, bool alwaysOnTop) {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_db) return false;
 
-    sqlite3_exec(m_db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr);
+    if (sqlite3_exec(m_db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        return false;
+    }
 
-    auto upsertSetting = [this](const std::string& key, const std::string& val) {
-        const char* sql = 
-            "INSERT INTO settings (key, value) VALUES (?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
-        sqlite3_stmt* stmt = nullptr;
-        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-            sqlite3_bind_text(stmt, 1, key.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(stmt, 2, val.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_step(stmt);
-            sqlite3_finalize(stmt);
-        }
-    };
+    bool ok = UpsertSetting(m_db, "clock_x", std::to_string(x))
+           && UpsertSetting(m_db, "clock_y", std::to_string(y))
+           && UpsertSetting(m_db, "always_on_top", alwaysOnTop ? "1" : "0");
 
-    upsertSetting("clock_x", std::to_string(x));
-    upsertSetting("clock_y", std::to_string(y));
-    upsertSetting("always_on_top", alwaysOnTop ? "1" : "0");
-
-    sqlite3_exec(m_db, "COMMIT;", nullptr, nullptr, nullptr);
+    if (!ok || sqlite3_exec(m_db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        sqlite3_exec(m_db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return false;
+    }
     sqlite3_wal_checkpoint_v2(m_db, nullptr, SQLITE_CHECKPOINT_PASSIVE, nullptr, nullptr);
-
     return true;
 }
 

@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-blue" alt="Platform">
   <img src="https://img.shields.io/badge/Language-C%2B%2B17-00599C" alt="Language">
   <img src="https://img.shields.io/badge/License-MIT-green" alt="License">
-  <img src="https://img.shields.io/badge/Version-v1.2.0-indigo" alt="Version">
+  <img src="https://img.shields.io/badge/Version-v1.3.0-indigo" alt="Version">
 </p>
 
 [English](README_EN.md) | 简体中文
@@ -17,25 +17,25 @@
 
 ## 📖 项目简介
 
-**言律时钟 (Yanlv-timer)** 是一款专为深度学习专注和健康用眼休息打造的跨平台原生桌面工具（支持 **Windows** 与 **Linux**）。采用现代 C++17 编写，Windows 端基于 Win32 + Direct2D + Media Foundation，Linux 端基于 GTK3 + Cairo + Ayatana AppIndicator + libmpv + X11，内置 SQLite 引擎，追求极低内存占用、毫秒级高精度单调计时与跨设备记录同步体验。
+**言律时钟 (Yanlv-timer)** 是一款专为深度学习专注和健康用眼休息打造的跨平台原生桌面工具（支持 **Windows** 与 **Linux**）。采用现代 C++17 编写，Windows 端基于 Win32 + Direct2D + Media Foundation（Per-Monitor DPI v2 清晰适配 + RAII 资源托管），Linux 端基于 GTK3 + Cairo + Ayatana AppIndicator + libmpv + X11/Wayland Portal，内置 SQLite 引擎，追求极低内存占用、智能待机降频、毫秒级单调计时与跨设备自动同步体验。
 
 ---
 
 ## ✨ 核心特性
 
-- 🕒 **极简透明桌面悬浮胶囊**：平滑字体渲染、自定义透明度/字号/配色，支持自由拖拽、左键单击暂停/恢复、左键双击快速开启专注、置顶与托盘隐藏。
-- ⌨️ **全局快捷键**：
-  - `Ctrl + Alt + Y`：随时全局显示或隐藏悬浮时钟
-  - `Ctrl + Alt + P`：快速暂停或恢复当前专注计时
+- 🕒 **极简透明桌面悬浮胶囊**：平滑字体渲染、自定义透明度/字号/配色，支持自由拖拽、左键单击暂停/恢复、左键双击快速开启专注、置顶与托盘隐藏；待机自动降频减少后台唤醒。
+- ⌨️ **可配置全局快捷键（X11 & Wayland Portal）**：
+  - 支持在控制中心自定义热键组合（默认 `Ctrl + Alt + Y` 显隐时钟，`Ctrl + Alt + P` 暂停/恢复专注）。
+  - Windows 原生 `RegisterHotKey`，Linux 支持 X11 `XGrabKey` 与 Wayland `XDG GlobalShortcuts` Portal。
 - 📊 **近 7 日专注趋势看板与分类统计**：
   - 学习看板内置近 7 日每日专注时长柱状图，结合今日/累计统计与类别分布明细。
   - 基于高精度硬件单调时钟（免疫系统时间跳变），严格扣除暂停与挂起耗时。
   - **15 秒心跳崩溃恢复**：程序异常退出或断电后，下次启动自动安全清算未完成会话。
-- 🔄 **跨设备导出与去重合并同步**：
-  - 支持在控制中心导出 `.json` 备份，也支持从另一台电脑（Windows/Linux 互通）导入 `.json` 或 `.db`/`.sqlite` 文件，自动按时间与分类签名去重合并。
-- 🔔 **原生系统桌面通知 & 全屏护眼休息**：
-  - 专注结束或休息结束时触发原生桌面通知（Windows 托盘气泡 / Linux `GNotification`）。
-  - 支持“自动全屏休息”或“先提醒我”，支持自定义图片/视频背景播放（含静音开关），`Esc` 可随时退出休息画面。
+- 🔄 **跨设备导出合并 & 目录自动同步**：
+  - 支持手动导出 `.json` 或导入合并 `.json`/`.db`/`.sqlite`；也支持配置 **跨机同步目录**（配合 Syncthing / OneDrive / Nextcloud），启动与退出自动去重合并多机快照。
+- 🔔 **可配置休息时长、番茄钟连播 & 多屏全屏护眼**：
+  - 支持在设置页自选休息时长（3~20 分钟）、开启**番茄钟自动连播**及**多显示器全屏遮罩**。
+  - 专注/休息节点触发原生桌面通知（Windows `NIF_INFO` / Linux `GNotification`），支持自定义图片与视频背景播放。
 
 ---
 

@@ -38,20 +38,16 @@ FloatingClock::~FloatingClock() {
     if (m_hWnd) {
         KillTimer(m_hWnd, ID_TOPMOST_TIMER);
     }
-    if (m_dcRenderTarget) {
-        m_dcRenderTarget->Release();
-        m_dcRenderTarget = nullptr;
-    }
-    if (m_brushBg) m_brushBg->Release();
-    if (m_brushBorder) m_brushBorder->Release();
-    if (m_brushText) m_brushText->Release();
-    if (m_brushAccent) m_brushAccent->Release();
-    if (m_brushDivider) m_brushDivider->Release();
-    if (m_textFormatTime) m_textFormatTime->Release();
-    if (m_textFormatStatus) m_textFormatStatus->Release();
-
-    if (m_hBitmap) DeleteObject(m_hBitmap);
-    if (m_memDC) DeleteDC(m_memDC);
+    m_brushBg.Reset();
+    m_brushBorder.Reset();
+    m_brushText.Reset();
+    m_brushAccent.Reset();
+    m_brushDivider.Reset();
+    m_textFormatTime.Reset();
+    m_textFormatStatus.Reset();
+    m_dcRenderTarget.Reset();
+    m_hBitmap.reset();
+    m_memDC.reset();
 
     if (m_hWnd) {
         DestroyWindow(m_hWnd);
@@ -114,30 +110,25 @@ void FloatingClock::RecreateBitmapAndTarget(int width, int height) {
     m_height = height;
 
     if (m_dcRenderTarget && !sizeChanged) {
-        if (m_textFormatTime) {
-            m_textFormatTime->Release();
-            m_textFormatTime = nullptr;
-        }
-        m_textFormatTime = D2DRenderer::Instance().CreateTextFormat(
+        m_textFormatTime.Reset(D2DRenderer::Instance().CreateTextFormat(
             L"Segoe UI", static_cast<float>(m_fontSize), DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER
-        );
+        ));
         return;
     }
 
-    if (m_textFormatTime) { m_textFormatTime->Release(); m_textFormatTime = nullptr; }
-    if (m_textFormatStatus) { m_textFormatStatus->Release(); m_textFormatStatus = nullptr; }
-    if (m_brushBg) { m_brushBg->Release(); m_brushBg = nullptr; }
-    if (m_brushBorder) { m_brushBorder->Release(); m_brushBorder = nullptr; }
-    if (m_brushText) { m_brushText->Release(); m_brushText = nullptr; }
-    if (m_brushAccent) { m_brushAccent->Release(); m_brushAccent = nullptr; }
-    if (m_brushDivider) { m_brushDivider->Release(); m_brushDivider = nullptr; }
-    if (m_dcRenderTarget) { m_dcRenderTarget->Release(); m_dcRenderTarget = nullptr; }
-
-    if (m_hBitmap) { DeleteObject(m_hBitmap); m_hBitmap = nullptr; }
-    if (m_memDC) { DeleteDC(m_memDC); m_memDC = nullptr; }
+    m_textFormatTime.Reset();
+    m_textFormatStatus.Reset();
+    m_brushBg.Reset();
+    m_brushBorder.Reset();
+    m_brushText.Reset();
+    m_brushAccent.Reset();
+    m_brushDivider.Reset();
+    m_dcRenderTarget.Reset();
+    m_hBitmap.reset();
+    m_memDC.reset();
 
     HDC screenDC = GetDC(nullptr);
-    m_memDC = CreateCompatibleDC(screenDC);
+    m_memDC.reset(CreateCompatibleDC(screenDC));
     ReleaseDC(nullptr, screenDC);
 
     BITMAPINFO bmi{};
@@ -148,8 +139,8 @@ void FloatingClock::RecreateBitmapAndTarget(int width, int height) {
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
 
-    m_hBitmap = CreateDIBSection(m_memDC, &bmi, DIB_RGB_COLORS, &m_bitmapBits, nullptr, 0);
-    SelectObject(m_memDC, m_hBitmap);
+    m_hBitmap.reset(CreateDIBSection(m_memDC.get(), &bmi, DIB_RGB_COLORS, &m_bitmapBits, nullptr, 0));
+    SelectObject(m_memDC.get(), m_hBitmap.get());
 
     if (D2DRenderer::Instance().Initialize()) {
         D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
@@ -160,26 +151,26 @@ void FloatingClock::RecreateBitmapAndTarget(int width, int height) {
             D2D1_FEATURE_LEVEL_DEFAULT
         );
 
-        D2DRenderer::Instance().GetD2DFactory()->CreateDCRenderTarget(&props, &m_dcRenderTarget);
+        D2DRenderer::Instance().GetD2DFactory()->CreateDCRenderTarget(&props, m_dcRenderTarget.GetAddressOf());
 
         if (m_dcRenderTarget) {
             RECT rc{0, 0, m_width, m_height};
-            m_dcRenderTarget->BindDC(m_memDC, &rc);
+            m_dcRenderTarget->BindDC(m_memDC.get(), &rc);
 
             // 极简白底、精细浅灰轮廓、高对比度曜石黑文字、极光蓝强调色
-            m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.99f, 0.99f, 1.0f, 0.90f), &m_brushBg);
-            m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.80f, 0.83f, 0.88f, 0.85f), &m_brushBorder);
-            m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.09f, 0.16f, 1.0f), &m_brushText);
-            m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.14f, 0.39f, 0.92f, 1.0f), &m_brushAccent);
-            m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.85f, 0.88f, 0.92f, 0.80f), &m_brushDivider);
+            m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.99f, 0.99f, 1.0f, 0.90f), m_brushBg.GetAddressOf());
+            m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.80f, 0.83f, 0.88f, 0.85f), m_brushBorder.GetAddressOf());
+            m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.06f, 0.09f, 0.16f, 1.0f), m_brushText.GetAddressOf());
+            m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.14f, 0.39f, 0.92f, 1.0f), m_brushAccent.GetAddressOf());
+            m_dcRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.85f, 0.88f, 0.92f, 0.80f), m_brushDivider.GetAddressOf());
 
-            m_textFormatTime = D2DRenderer::Instance().CreateTextFormat(
+            m_textFormatTime.Reset(D2DRenderer::Instance().CreateTextFormat(
                 L"Segoe UI", static_cast<float>(m_fontSize), DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER
-            );
+            ));
             float statusPt = m_fontSize >= 26 ? 11.5f : 10.5f;
-            m_textFormatStatus = D2DRenderer::Instance().CreateTextFormat(
+            m_textFormatStatus.Reset(D2DRenderer::Instance().CreateTextFormat(
                 L"Microsoft YaHei UI", statusPt, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER
-            );
+            ));
         }
     }
 
@@ -333,7 +324,7 @@ void FloatingClock::Render() {
     if (!m_hWnd || !m_dcRenderTarget) return;
 
     RECT rc{0, 0, m_width, m_height};
-    m_dcRenderTarget->BindDC(m_memDC, &rc);
+    m_dcRenderTarget->BindDC(m_memDC.get(), &rc);
 
     m_dcRenderTarget->BeginDraw();
     m_dcRenderTarget->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
@@ -351,14 +342,14 @@ void FloatingClock::Render() {
         m_brushBg->SetColor(D2D1::ColorF(0.99f, 0.99f, 1.0f, bgAlpha));
         // 精细边缘 Slate 轮廓
         m_brushBorder->SetColor(D2D1::ColorF(0.80f, 0.83f, 0.88f, (std::min)(0.88f, bgAlpha * 0.85f)));
-        m_dcRenderTarget->FillRoundedRectangle(rrect, m_brushBg);
-        m_dcRenderTarget->DrawRoundedRectangle(rrect, m_brushBorder, 1.2f);
+        m_dcRenderTarget->FillRoundedRectangle(rrect, m_brushBg.Get());
+        m_dcRenderTarget->DrawRoundedRectangle(rrect, m_brushBorder.Get(), 1.2f);
     }
 
     // 绘制左侧状态指示点 (圆润呼吸指示点)
     float dotX = 16.0f;
     float dotY = static_cast<float>(m_height) / 2.0f;
-    m_dcRenderTarget->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, dotY), 4.2f, 4.2f), m_brushAccent);
+    m_dcRenderTarget->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, dotY), 4.2f, 4.2f), m_brushAccent.Get());
 
     // 绘制状态文字 (点右侧微标，英文大写)
     float statusW = 46.0f;
@@ -366,9 +357,9 @@ void FloatingClock::Render() {
     m_dcRenderTarget->DrawText(
         m_statusString.c_str(),
         static_cast<UINT32>(m_statusString.size()),
-        m_textFormatStatus,
+        m_textFormatStatus.Get(),
         statusRect,
-        m_brushAccent
+        m_brushAccent.Get()
     );
 
     // 绘制精致浅色竖向分隔线
@@ -378,7 +369,7 @@ void FloatingClock::Render() {
         m_dcRenderTarget->DrawLine(
             D2D1::Point2F(sepX, 15.0f),
             D2D1::Point2F(sepX, static_cast<float>(m_height) - 15.0f),
-            m_brushDivider,
+            m_brushDivider.Get(),
             1.0f
         );
     }
@@ -391,9 +382,9 @@ void FloatingClock::Render() {
     m_dcRenderTarget->DrawText(
         m_timeString.c_str(),
         static_cast<UINT32>(m_timeString.size()),
-        m_textFormatTime,
+        m_textFormatTime.Get(),
         timeRect,
-        m_brushText
+        m_brushText.Get()
     );
 
     m_dcRenderTarget->EndDraw();
@@ -408,7 +399,7 @@ void FloatingClock::Render() {
     blend.SourceConstantAlpha = 255;
     blend.AlphaFormat = AC_SRC_ALPHA;
 
-    UpdateLayeredWindow(m_hWnd, nullptr, &ptDst, &sz, m_memDC, &ptSrc, 0, &blend, ULW_ALPHA);
+    UpdateLayeredWindow(m_hWnd, nullptr, &ptDst, &sz, m_memDC.get(), &ptSrc, 0, &blend, ULW_ALPHA);
 }
 
 void FloatingClock::ApplyConfig(const AppConfig& config) {

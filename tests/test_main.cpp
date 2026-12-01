@@ -7,6 +7,7 @@
 #include "src/db/repository.h"
 #include "src/db/sqlite3.h"
 #include "src/core/timer_engine.h"
+#include "src/core/app_controller.h"
 #include "src/utils/updater.h"
 #include "src/utils/platform_utils.h"
 
@@ -273,6 +274,12 @@ bool TestConfigPersistenceAndClockPosition() {
     c1.breakMode = yanlv::BreakMode::Auto;
     c1.lastDurationSeconds = 1800;
     c1.lastCategoryId = 2;
+    c1.breakDurationSeconds = 600;
+    c1.autoLoopPomodoro = true;
+    c1.multiMonitorBreak = false;
+    c1.syncFolderPath = L"/tmp/yanlv_sync_dir";
+    c1.hotkeyToggleClock = "Ctrl+Shift+Y";
+    c1.hotkeyTogglePause = "Ctrl+Shift+P";
     c1.customMediaPath = L"C:\\test\\video.mp4";
     c1.videoMuted = false;
     c1.clockPosX = 250;
@@ -290,6 +297,12 @@ bool TestConfigPersistenceAndClockPosition() {
     TEST_ASSERT(cLoaded.breakMode == yanlv::BreakMode::Auto, "breakMode mismatch");
     TEST_ASSERT(cLoaded.lastDurationSeconds == 1800, "lastDurationSeconds mismatch");
     TEST_ASSERT(cLoaded.lastCategoryId == 2, "lastCategoryId mismatch");
+    TEST_ASSERT(cLoaded.breakDurationSeconds == 600, "breakDurationSeconds mismatch");
+    TEST_ASSERT(cLoaded.autoLoopPomodoro == true, "autoLoopPomodoro mismatch");
+    TEST_ASSERT(cLoaded.multiMonitorBreak == false, "multiMonitorBreak mismatch");
+    TEST_ASSERT(cLoaded.syncFolderPath == L"/tmp/yanlv_sync_dir", "syncFolderPath mismatch");
+    TEST_ASSERT(cLoaded.hotkeyToggleClock == "Ctrl+Shift+Y", "hotkeyToggleClock mismatch");
+    TEST_ASSERT(cLoaded.hotkeyTogglePause == "Ctrl+Shift+P", "hotkeyTogglePause mismatch");
     TEST_ASSERT(cLoaded.customMediaPath == L"C:\\test\\video.mp4", "customMediaPath mismatch");
     TEST_ASSERT(cLoaded.videoMuted == false, "videoMuted mismatch");
     TEST_ASSERT(cLoaded.clockPosX == 250, "clockPosX mismatch");
@@ -344,18 +357,18 @@ bool TestConfigPersistenceAndClockPosition() {
 bool TestUpdaterLogic() {
     std::cout << "[RUN] Testing Updater Version Comparison and JSON Parsing..." << std::endl;
 
-    TEST_ASSERT(std::wstring(yanlv::Updater::GetCurrentVersion()) == L"v1.2.0", "Current version should match v1.2.0");
+    TEST_ASSERT(std::wstring(yanlv::Updater::GetCurrentVersion()) == L"v1.3.0", "Current version should match v1.3.0");
 
     // 1. 版本对比测试
     bool hasUpdate = false;
     TEST_ASSERT(yanlv::Updater::CompareVersions("v1.0.0", "v1.0.0", hasUpdate), "Compare same version failed");
     TEST_ASSERT(!hasUpdate, "Same version should have no update");
 
-    TEST_ASSERT(yanlv::Updater::CompareVersions("v1.2.0", "v1.2.0", hasUpdate), "Compare v1.2.0 same version failed");
-    TEST_ASSERT(!hasUpdate, "v1.2.0 vs v1.2.0 must not report update");
+    TEST_ASSERT(yanlv::Updater::CompareVersions("v1.3.0", "v1.3.0", hasUpdate), "Compare v1.3.0 same version failed");
+    TEST_ASSERT(!hasUpdate, "v1.3.0 vs v1.3.0 must not report update");
 
-    TEST_ASSERT(yanlv::Updater::CompareVersions("v1.1.0", "v1.2.0", hasUpdate), "Compare v1.1.0 to v1.2.0 failed");
-    TEST_ASSERT(hasUpdate, "v1.2.0 should trigger update from v1.1.0");
+    TEST_ASSERT(yanlv::Updater::CompareVersions("v1.2.0", "v1.3.0", hasUpdate), "Compare v1.2.0 to v1.3.0 failed");
+    TEST_ASSERT(hasUpdate, "v1.3.0 should trigger update from v1.2.0");
 
     TEST_ASSERT(yanlv::Updater::CompareVersions("v1.0.0", "v1.0.1", hasUpdate), "Compare patch version failed");
     TEST_ASSERT(hasUpdate, "v1.0.1 should trigger update from v1.0.0");
@@ -480,6 +493,68 @@ bool TestDailyStatsAndCrossMachineSync() {
     return true;
 }
 
+bool TestHotkeysSmartPollingAndSyncFolder() {
+    std::cout << "[RUN] Testing Hotkey Parser, Smart Tick Polling & Folder Auto-Sync..." << std::endl;
+
+    yanlv::utils::HotkeySpec sp{};
+    TEST_ASSERT(yanlv::utils::ParseHotkeySpec(" ctrl + shift + p ", sp), "Failed to parse Ctrl+Shift+P");
+    TEST_ASSERT(yanlv::utils::FormatHotkeySpec(sp) == "Ctrl+Shift+P", "Formatted hotkey mismatch");
+
+    TEST_ASSERT(yanlv::utils::ParseHotkeySpec("Win+Alt+9", sp), "Failed to parse Win+Alt+9");
+    TEST_ASSERT(yanlv::utils::FormatHotkeySpec(sp) == "Alt+Super+9", "Formatted Win+Alt+9 mismatch");
+
+    TEST_ASSERT(!yanlv::utils::ParseHotkeySpec("Y", sp), "Single key without modifier should be rejected");
+    TEST_ASSERT(!yanlv::utils::ParseHotkeySpec("Ctrl+F12", sp), "Unsupported key should be rejected");
+
+    TEST_ASSERT(yanlv::AppController::RecommendedTickIntervalMs(yanlv::TimerState::Studying, false) == 150,
+                "Studying interval should be 150ms");
+    TEST_ASSERT(yanlv::AppController::RecommendedTickIntervalMs(yanlv::TimerState::Idle, true) == 500,
+                "Idle realtime interval should be 500ms");
+    TEST_ASSERT(yanlv::AppController::RecommendedTickIntervalMs(yanlv::TimerState::Idle, false) == 1000,
+                "Idle static countdown interval should back off to 1000ms");
+
+    std::error_code ec;
+    fs::path syncDir = fs::path("test_sync_folder_dir");
+    if (fs::exists(syncDir, ec)) fs::remove_all(syncDir, ec);
+    fs::create_directories(syncDir, ec);
+    for (const char* f : {"test_sync_folder_a.db", "test_sync_folder_b.db"}) {
+        if (fs::exists(f, ec)) fs::remove(f, ec);
+    }
+
+    auto& repo = yanlv::Repository::Instance();
+    TEST_ASSERT(repo.Initialize(L"test_sync_folder_a.db"), "Init sync A failed");
+    int64_t catA = repo.AddCategory(L"Linux科研");
+    TEST_ASSERT(catA > 1, "Add category A failed");
+    int64_t nowTs = static_cast<int64_t>(std::time(nullptr));
+    yanlv::StudyRecord ra{0, catA, L"", nowTs - 1200, nowTs, 1200, 1200, yanlv::FinishType::Normal};
+    TEST_ASSERT(repo.AddRecord(ra) > 0, "Add record A failed");
+    std::wstring remoteFileW = yanlv::utils::Utf8ToWide((syncDir / "yanlv_sync_peer_machine.json").string());
+    TEST_ASSERT(repo.ExportRecordsToJson(remoteFileW), "Export peer snapshot failed");
+    repo.Close();
+
+    TEST_ASSERT(repo.Initialize(L"test_sync_folder_b.db"), "Init sync B failed");
+    yanlv::SyncSummary sumB1;
+    std::wstring syncDirW = yanlv::utils::Utf8ToWide(syncDir.string());
+    TEST_ASSERT(repo.SyncWithFolder(syncDirW, sumB1), "SyncWithFolder failed");
+    TEST_ASSERT(sumB1.categoriesAdded == 1 && sumB1.recordsAdded == 1 && sumB1.recordsSkipped == 0,
+                "First SyncWithFolder summary mismatch");
+
+    // 再次同步应完全去重，且目录中已生成本机快照
+    yanlv::SyncSummary sumB2;
+    TEST_ASSERT(repo.SyncWithFolder(syncDirW, sumB2), "Second SyncWithFolder failed");
+    TEST_ASSERT(sumB2.categoriesAdded == 0 && sumB2.recordsAdded == 0 && sumB2.recordsSkipped == 2,
+                "Second SyncWithFolder deduplication mismatch");
+    repo.Close();
+
+    fs::remove_all(syncDir, ec);
+    for (const char* f : {"test_sync_folder_a.db", "test_sync_folder_b.db"}) {
+        if (fs::exists(f, ec)) fs::remove(f, ec);
+    }
+
+    std::cout << "[PASS] Hotkey Parser, Smart Tick Polling & Folder Auto-Sync passed!" << std::endl;
+    return true;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << "   言律时钟 (Yanlv-timer) 本地核心测试   " << std::endl;
@@ -493,9 +568,10 @@ int main() {
     if (!TestConfigPersistenceAndClockPosition()) return 1;
     if (!TestUpdaterLogic()) return 1;
     if (!TestDailyStatsAndCrossMachineSync()) return 1;
+    if (!TestHotkeysSmartPollingAndSyncFolder()) return 1;
 
     std::cout << "========================================" << std::endl;
-    std::cout << "   ALL TESTS PASSED SUCCESSFULLY! (8/8) " << std::endl;
+    std::cout << "   ALL TESTS PASSED SUCCESSFULLY! (9/9) " << std::endl;
     std::cout << "========================================" << std::endl;
     return 0;
 }

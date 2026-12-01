@@ -28,7 +28,25 @@ namespace {
 bool g_breakPromptOpen = false;
 std::atomic<bool> g_updateChecking{false};
 guint g_tickTimerId = 0;
+int g_tickIntervalMs = 0;
+std::atomic<bool> g_showRealTimeIdle{true};
 GApplication* g_app = nullptr;
+
+void SyncLinuxTickTimer(TimerState state, bool showRealTime) {
+    int wanted = AppController::RecommendedTickIntervalMs(state, showRealTime);
+    if (wanted == g_tickIntervalMs && g_tickTimerId != 0) {
+        return;
+    }
+    if (g_tickTimerId != 0) {
+        g_source_remove(g_tickTimerId);
+        g_tickTimerId = 0;
+    }
+    g_tickIntervalMs = wanted;
+    g_tickTimerId = g_timeout_add(static_cast<guint>(wanted), +[](gpointer) -> gboolean {
+        TimerEngine::Instance().Update();
+        return G_SOURCE_CONTINUE;
+    }, nullptr);
+}
 
 void SendLinuxNotification(const char* id, const char* title, const char* body) {
     if (!g_app) return;
@@ -64,6 +82,7 @@ public:
     }
     void OnTimerStateChanged(TimerState newState) override {
         TrayIconGtk::Instance().RefreshMenu(newState, FloatingClockGtk::Instance().IsVisible());
+        SyncLinuxTickTimer(newState, g_showRealTimeIdle.load());
     }
     void ShowBreakView(const std::wstring& mediaPath, bool videoMuted) override {
         FloatingClockGtk::Instance().Hide();
@@ -103,6 +122,16 @@ public:
             "yanlv-break-finished",
             "言律时钟 - 休息结束",
             "休息时间结束，可以开始下一轮专注了。"
+        );
+    }
+    void OnPomodoroAutoRestarted(int64_t /*categoryId*/, int64_t durationSeconds) override {
+        auto& clk = FloatingClockGtk::Instance();
+        clk.Show();
+        clk.UpdateDisplay(durationSeconds, TimerState::Studying);
+        SendLinuxNotification(
+            "yanlv-pomodoro-loop",
+            "言律时钟 - 番茄钟自动连播",
+            "休息已结束，已自动开启下一轮专注！"
         );
     }
 };
@@ -176,12 +205,19 @@ void QuitApplication(GtkApplication* app) {
         g_source_remove(g_tickTimerId);
         g_tickTimerId = 0;
     }
+    g_tickIntervalMs = 0;
 
     g_controller.Shutdown();
     auto& clock = FloatingClockGtk::Instance();
     int saveX = 100, saveY = 100;
     clock.GetPosition(saveX, saveY);
     Repository::Instance().SaveClockPosition(saveX, saveY, clock.IsAlwaysOnTop());
+
+    AppConfig exitCfg;
+    if (Repository::Instance().LoadConfig(exitCfg) && !exitCfg.syncFolderPath.empty()) {
+        SyncSummary exitSync;
+        Repository::Instance().SyncWithFolder(exitCfg.syncFolderPath, exitSync);
+    }
 
     BreakFullscreenGtk::Instance().CloseBreak();
     QuickStartGtk::Instance().Destroy();
@@ -209,6 +245,11 @@ void OnAppStartup(GtkApplication* app, gpointer /*userData*/) {
 
     AppConfig config;
     Repository::Instance().LoadConfig(config);
+    g_showRealTimeIdle.store(config.showRealTimeWhenIdle);
+    if (!config.syncFolderPath.empty()) {
+        SyncSummary bootSync;
+        Repository::Instance().SyncWithFolder(config.syncFolderPath, bootSync);
+    }
 
     auto& engine = TimerEngine::Instance();
     PowerListenerLinux::Instance().Initialize();
@@ -228,6 +269,23 @@ void OnAppStartup(GtkApplication* app, gpointer /*userData*/) {
         QuickStartGtk::Instance().ShowNear(x, y);
     };
 
+    auto registerHotkeys = [](const std::string& toggleSpec, const std::string& pauseSpec) {
+        HotkeyListenerLinux::Instance().Initialize(
+            []() { FloatingClockGtk::Instance().ToggleVisibility(); },
+            []() {
+                auto& eng = TimerEngine::Instance();
+                TimerState st = eng.GetState();
+                if (st == TimerState::Studying && eng.Pause()) {
+                    SendLinuxNotification("yanlv-hotkey-pause", "言律时钟", "专注已暂停");
+                } else if (st == TimerState::Paused && eng.Resume()) {
+                    SendLinuxNotification("yanlv-hotkey-pause", "言律时钟", "专注已恢复");
+                }
+            },
+            toggleSpec,
+            pauseSpec
+        );
+    };
+
     clock.SetOnQuickStartRequested(openQuickStart);
     clock.SetOnOpenManagementRequested([]() { ManagementWindowGtk::Instance().Show(); });
     clock.SetOnCheckUpdateRequested([]() { CheckUpdatesAsyncLinux(nullptr); });
@@ -238,6 +296,11 @@ void OnAppStartup(GtkApplication* app, gpointer /*userData*/) {
 
     ManagementWindowGtk::Instance().SetOnCheckUpdateRequested([]() { CheckUpdatesAsyncLinux(nullptr); });
     ManagementWindowGtk::Instance().SetOnOpenDataDirRequested([dataDir]() { OpenWithSystemHandler(dataDir); });
+    ManagementWindowGtk::Instance().SetOnConfigSaved([registerHotkeys](const AppConfig& savedCfg) {
+        g_showRealTimeIdle.store(savedCfg.showRealTimeWhenIdle);
+        registerHotkeys(savedCfg.hotkeyToggleClock, savedCfg.hotkeyTogglePause);
+        SyncLinuxTickTimer(TimerEngine::Instance().GetState(), savedCfg.showRealTimeWhenIdle);
+    });
 
     TrayCallbacks trayCb;
     trayCb.onToggleClock = [&]() { clock.ToggleVisibility(); };
@@ -257,25 +320,11 @@ void OnAppStartup(GtkApplication* app, gpointer /*userData*/) {
     trayCb.onQuit = [app]() { QuitApplication(app); };
     TrayIconGtk::Instance().Initialize(trayCb);
 
-    HotkeyListenerLinux::Instance().Initialize(
-        [&]() { FloatingClockGtk::Instance().ToggleVisibility(); },
-        [&]() {
-            auto& eng = TimerEngine::Instance();
-            TimerState st = eng.GetState();
-            if (st == TimerState::Studying && eng.Pause()) {
-                SendLinuxNotification("yanlv-hotkey-pause", "言律时钟", "专注已暂停（Ctrl+Alt+P 恢复）");
-            } else if (st == TimerState::Paused && eng.Resume()) {
-                SendLinuxNotification("yanlv-hotkey-pause", "言律时钟", "专注已恢复");
-            }
-        }
-    );
+    registerHotkeys(config.hotkeyToggleClock, config.hotkeyTogglePause);
 
     g_controller.Initialize(&g_linuxHost, config);
 
-    g_tickTimerId = g_timeout_add(150, +[](gpointer) -> gboolean {
-        TimerEngine::Instance().Update();
-        return G_SOURCE_CONTINUE;
-    }, nullptr);
+    SyncLinuxTickTimer(engine.GetState(), config.showRealTimeWhenIdle);
 
     // Keep application alive even if all windows are temporarily hidden to tray
     g_application_hold(G_APPLICATION(app));

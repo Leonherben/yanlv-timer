@@ -2,6 +2,7 @@
 #include "src/linux/floating_clock_gtk.h"
 #include "src/linux/gtk_utils.h"
 #include "src/core/timer_engine.h"
+#include "src/db/repository.h"
 #include <gdk/gdkx.h>
 #include <algorithm>
 #include <cctype>
@@ -30,6 +31,7 @@ BreakFullscreenGtk& BreakFullscreenGtk::Instance() {
 }
 
 BreakFullscreenGtk::~BreakFullscreenGtk() {
+    CloseSecondaryBlackouts();
     ReleaseMediaResources();
     if (m_window) {
         gtk_widget_destroy(m_window);
@@ -161,6 +163,14 @@ bool BreakFullscreenGtk::ShowBreak(const std::string& mediaPath, bool videoMuted
     } else {
         gtk_window_fullscreen(GTK_WINDOW(m_window));
     }
+
+    AppConfig cfg;
+    Repository::Instance().LoadConfig(cfg);
+    CloseSecondaryBlackouts();
+    if (cfg.multiMonitorBreak && display && screen) {
+        ShowSecondaryBlackouts(display, screen, targetMonitor >= 0 ? targetMonitor : 0);
+    }
+
     gtk_window_present(GTK_WINDOW(m_window));
 
     if (!mediaPath.empty() && IsVideoFileUtf8(mediaPath)) {
@@ -193,7 +203,50 @@ void BreakFullscreenGtk::ReleaseMediaResources() {
     m_pixbuf.reset();
 }
 
+void BreakFullscreenGtk::ShowSecondaryBlackouts(GdkDisplay* display, GdkScreen* screen, int primaryMonitor) {
+    CloseSecondaryBlackouts();
+    int nMon = gdk_display_get_n_monitors(display);
+    if (nMon <= 1) return;
+
+    auto onBlackoutDraw = +[](GtkWidget* widget, cairo_t* cr, gpointer) -> gboolean {
+        (void)widget;
+        cairo_set_source_rgb(cr, 0.04, 0.04, 0.06);
+        cairo_paint(cr);
+        return TRUE;
+    };
+    auto onBlackoutKey = +[](GtkWidget*, GdkEventKey* event, gpointer) -> gboolean {
+        if (event && event->keyval == GDK_KEY_Escape) {
+            BreakFullscreenGtk::Instance().CloseBreak();
+            FloatingClockGtk::Instance().Show();
+            return TRUE;
+        }
+        return FALSE;
+    };
+
+    for (int i = 0; i < nMon; ++i) {
+        if (i == primaryMonitor) continue;
+        GtkWidget* bw = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+        gtk_window_set_decorated(GTK_WINDOW(bw), FALSE);
+        gtk_window_set_keep_above(GTK_WINDOW(bw), TRUE);
+        gtk_window_set_skip_taskbar_hint(GTK_WINDOW(bw), TRUE);
+        gtk_widget_set_app_paintable(bw, TRUE);
+        g_signal_connect(bw, "draw", G_CALLBACK(onBlackoutDraw), nullptr);
+        g_signal_connect(bw, "key-press-event", G_CALLBACK(onBlackoutKey), nullptr);
+        gtk_widget_show_all(bw);
+        gtk_window_fullscreen_on_monitor(GTK_WINDOW(bw), screen, i);
+        m_blackoutWindows.push_back(bw);
+    }
+}
+
+void BreakFullscreenGtk::CloseSecondaryBlackouts() {
+    for (GtkWidget* bw : m_blackoutWindows) {
+        if (bw) gtk_widget_destroy(bw);
+    }
+    m_blackoutWindows.clear();
+}
+
 void BreakFullscreenGtk::CloseBreak() {
+    CloseSecondaryBlackouts();
     if (m_window && gtk_widget_get_visible(m_window)) {
         gtk_window_unfullscreen(GTK_WINDOW(m_window));
         gtk_widget_hide(m_window);

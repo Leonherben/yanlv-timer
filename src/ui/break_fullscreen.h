@@ -16,7 +16,9 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <wincodec.h>
+#include "src/utils/win_raii.h"
 #include <string>
+#include <vector>
 
 namespace yanlv {
 
@@ -40,6 +42,8 @@ private:
     LRESULT HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 
     bool CreateFullscreenWindow();
+    void ShowSecondaryBlackouts(HMONITOR primaryMonitor);
+    void CloseSecondaryBlackouts();
     void Render();
     void ReleaseMediaResources();
     bool LoadImageFile(const std::wstring& filePath);
@@ -47,19 +51,20 @@ private:
     void SetupVideoOverlay();
 
     HWND m_hWnd = nullptr;
+    std::vector<HWND> m_blackoutWindows;
     int m_screenWidth = 1920;
     int m_screenHeight = 1080;
 
-    // Direct2D 渲染资源 (静态图片背景时使用)
-    ID2D1HwndRenderTarget* m_renderTarget = nullptr;
-    ID2D1Bitmap* m_loadedBitmap = nullptr;
-    ID2D1SolidColorBrush* m_brushBlack = nullptr;
-    ID2D1SolidColorBrush* m_brushPill = nullptr;
-    ID2D1SolidColorBrush* m_brushText = nullptr;
-    ID2D1SolidColorBrush* m_brushSkipBtn = nullptr;
-    ID2D1SolidColorBrush* m_brushGlow = nullptr;
-    IDWriteTextFormat* m_textFormatTime = nullptr;
-    IDWriteTextFormat* m_textFormatBtn = nullptr;
+    // Direct2D 渲染资源 (静态图片背景时使用，RAII 管理)
+    win_utils::ComPtr<ID2D1HwndRenderTarget> m_renderTarget;
+    win_utils::ComPtr<ID2D1Bitmap> m_loadedBitmap;
+    win_utils::ComPtr<ID2D1SolidColorBrush> m_brushBlack;
+    win_utils::ComPtr<ID2D1SolidColorBrush> m_brushPill;
+    win_utils::ComPtr<ID2D1SolidColorBrush> m_brushText;
+    win_utils::ComPtr<ID2D1SolidColorBrush> m_brushSkipBtn;
+    win_utils::ComPtr<ID2D1SolidColorBrush> m_brushGlow;
+    win_utils::ComPtr<IDWriteTextFormat> m_textFormatTime;
+    win_utils::ComPtr<IDWriteTextFormat> m_textFormatBtn;
 
     std::wstring m_countdownText = L"05:00";
     bool m_isHoveringSkip = false;
@@ -67,25 +72,25 @@ private:
 
 #if YANLV_HAS_MFMEDIAENGINE
     // Media Foundation 硬件加速视频播放
-    IMFMediaEngine* m_mediaEngine = nullptr;
-    IMFMediaEngineNotify* m_mediaNotify = nullptr;
+    win_utils::ComPtr<IMFMediaEngine> m_mediaEngine;
+    win_utils::ComPtr<IMFMediaEngineNotify> m_mediaNotify;
 #endif
 
     // DirectShow 视频播放 (向下兼容回退)
-    IGraphBuilder* m_graphBuilder = nullptr;
-    IMediaControl* m_mediaControl = nullptr;
-    IVideoWindow* m_videoWindow = nullptr;
-    IBasicAudio* m_basicAudio = nullptr;
-    IMediaSeeking* m_mediaSeeking = nullptr;
-    IMediaEventEx* m_mediaEvent = nullptr;
+    win_utils::ComPtr<IGraphBuilder> m_graphBuilder;
+    win_utils::ComPtr<IMediaControl> m_mediaControl;
+    win_utils::ComPtr<IVideoWindow> m_videoWindow;
+    win_utils::ComPtr<IBasicAudio> m_basicAudio;
+    win_utils::ComPtr<IMediaSeeking> m_mediaSeeking;
+    win_utils::ComPtr<IMediaEventEx> m_mediaEvent;
     bool m_isVideoPlaying = false;
 
     // 视频全屏悬浮控制覆盖层
     HWND m_hBtnSkipOverlay = nullptr;
     HWND m_hStaticTimeOverlay = nullptr;
-    HFONT m_hOverlayFont = nullptr;
-    HFONT m_hOverlayBtnFont = nullptr;
-    HBRUSH m_hOverlayBgBrush = nullptr;
+    win_utils::GdiFontPtr m_hOverlayFont;
+    win_utils::GdiFontPtr m_hOverlayBtnFont;
+    win_utils::GdiBrushPtr m_hOverlayBgBrush;
 };
 
 } // namespace yanlv

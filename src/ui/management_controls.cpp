@@ -328,14 +328,16 @@ LRESULT CALLBACK TabPanelProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
             FillRect(memDC.get(), &rc, hBg.get());
 
             auto& mw = ManagementWindow::Instance();
+            auto S = [&](int px) { return mw.ScalePx(px); };
+
             SetBkMode(memDC.get(), TRANSPARENT);
             SelectObject(memDC.get(), mw.GetFontTitle());
             SetTextColor(memDC.get(), RGB(15, 23, 42));
-            RECT rcTitle = { 24, 14, 400, 42 };
+            RECT rcTitle = { S(24), S(14), S(400), S(42) };
             DrawTextW(memDC.get(), L"时钟与偏好设置", -1, &rcTitle, DT_LEFT | DT_TOP | DT_SINGLELINE);
 
             SelectObject(memDC.get(), mw.GetFontBold());
-            RECT rcDirty = { rc.right - 200, 14, rc.right - 24, 36 };
+            RECT rcDirty = { rc.right - S(200), S(14), rc.right - S(24), S(36) };
             if (mw.m_isDirty) {
                 SetTextColor(memDC.get(), RGB(217, 119, 6));
                 DrawTextW(memDC.get(), L"● 有未保存的修改", -1, &rcDirty, DT_RIGHT | DT_TOP | DT_SINGLELINE);
@@ -349,51 +351,46 @@ LRESULT CALLBACK TabPanelProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
             HGDIOBJ oldBr = SelectObject(memDC.get(), hWhite);
             HGDIOBJ oldPen = SelectObject(memDC.get(), hPen.get());
 
-            RoundRect(memDC.get(), 24, 56, 474, 250, 14, 14);
-            RoundRect(memDC.get(), 488, 56, rc.right - 24, 250, 14, 14);
-            RoundRect(memDC.get(), 24, 262, rc.right - 24, 422, 14, 14);
-            RoundRect(memDC.get(), 24, 434, rc.right - 24, 598, 14, 14);
+            RoundRect(memDC.get(), S(24), S(56), S(474), S(250), S(14), S(14));
+            RoundRect(memDC.get(), S(488), S(56), rc.right - S(24), S(250), S(14), S(14));
+            RoundRect(memDC.get(), S(24), S(262), rc.right - S(24), S(422), S(14), S(14));
+            RoundRect(memDC.get(), S(24), S(434), rc.right - S(24), S(598), S(14), S(14));
 
             SelectObject(memDC.get(), oldBr);
             SelectObject(memDC.get(), oldPen);
 
             SelectObject(memDC.get(), mw.GetFontSection());
             SetTextColor(memDC.get(), RGB(15, 23, 42));
-            RECT rcH1 = { 42, 70, 200, 92 };
+            RECT rcH1 = { S(42), S(70), S(200), S(92) };
             DrawTextW(memDC.get(), L"⏱ 悬浮时钟", -1, &rcH1, DT_LEFT | DT_TOP | DT_SINGLELINE);
 
             SelectObject(memDC.get(), mw.GetFont());
             SetTextColor(memDC.get(), RGB(100, 116, 139));
-            RECT rcH2 = { 506, 70, 650, 92 };
+            RECT rcH2 = { S(506), S(70), S(650), S(92) };
             DrawTextW(memDC.get(), L"外观预览", -1, &rcH2, DT_LEFT | DT_TOP | DT_SINGLELINE);
 
             SelectObject(memDC.get(), mw.GetFontSection());
             SetTextColor(memDC.get(), RGB(15, 23, 42));
-            RECT rcH3 = { 42, 276, 200, 298 };
-            DrawTextW(memDC.get(), L"☕ 休息设置", -1, &rcH3, DT_LEFT | DT_TOP | DT_SINGLELINE);
-
-            SelectObject(memDC.get(), mw.GetFontSub());
-            SetTextColor(memDC.get(), RGB(100, 116, 139));
-            RECT rcH3Tag = { rc.right - 100, 278, rc.right - 42, 298 };
-            DrawTextW(memDC.get(), L"5 分钟", -1, &rcH3Tag, DT_RIGHT | DT_TOP | DT_SINGLELINE);
+            RECT rcH3 = { S(42), S(276), S(280), S(298) };
+            DrawTextW(memDC.get(), L"☕ 休息、循环与全局热键", -1, &rcH3, DT_LEFT | DT_TOP | DT_SINGLELINE);
 
             win_utils::GdiBrushPtr hMediaBg(CreateSolidBrush(RGB(248, 250, 252)));
             win_utils::GdiPenPtr hMediaPen(CreatePen(PS_SOLID, 1, RGB(226, 232, 240)));
             HGDIOBJ oldMediaBr = SelectObject(memDC.get(), hMediaBg.get());
             HGDIOBJ oldMediaPen = SelectObject(memDC.get(), hMediaPen.get());
-            RoundRect(memDC.get(), 118, 343, 686, 377, 6, 6);
+            RoundRect(memDC.get(), S(118), S(343), S(686), S(377), S(6), S(6));
             SelectObject(memDC.get(), oldMediaBr);
             SelectObject(memDC.get(), oldMediaPen);
 
             SelectObject(memDC.get(), mw.GetFontSection());
             SetTextColor(memDC.get(), RGB(15, 23, 42));
-            RECT rcH4 = { 42, 448, 200, 470 };
-            DrawTextW(memDC.get(), L"🏷 专注类别", -1, &rcH4, DT_LEFT | DT_TOP | DT_SINGLELINE);
+            RECT rcH4 = { S(42), S(448), S(260), S(470) };
+            DrawTextW(memDC.get(), L"🏷 专注类别与同步目录", -1, &rcH4, DT_LEFT | DT_TOP | DT_SINGLELINE);
 
             win_utils::GdiPenPtr hListPen(CreatePen(PS_SOLID, 1, RGB(226, 232, 240)));
             HGDIOBJ oldLPen = SelectObject(memDC.get(), hListPen.get());
             HGDIOBJ oldLBr = SelectObject(memDC.get(), GetStockObject(NULL_BRUSH));
-            RoundRect(memDC.get(), 41, 481, 373, 585, 8, 8);
+            RoundRect(memDC.get(), S(41), S(481), S(373), S(585), S(8), S(8));
             SelectObject(memDC.get(), oldLPen);
             SelectObject(memDC.get(), oldLBr);
         } else {
@@ -422,7 +419,8 @@ LRESULT CALLBACK TabPanelProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
     case WM_CTLCOLOREDIT: {
         HWND hCtl = reinterpret_cast<HWND>(lParam);
         HDC hdc = reinterpret_cast<HDC>(wParam);
-        if (GetDlgCtrlID(hCtl) == ID_EDIT_MEDIA_PATH) {
+        int ctlId = GetDlgCtrlID(hCtl);
+        if (ctlId == ID_EDIT_MEDIA_PATH || ctlId == ID_EDIT_SYNC_FOLDER) {
             SetTextColor(hdc, RGB(51, 65, 85));
             SetBkColor(hdc, RGB(248, 250, 252));
             HBRUSH hBr = ManagementWindow::Instance().GetMediaPathBrush();

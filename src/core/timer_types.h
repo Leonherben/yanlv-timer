@@ -97,6 +97,12 @@ struct AppConfig {
     BreakMode breakMode = BreakMode::Remind;
     int64_t lastDurationSeconds = 25 * 60; // 默认 25 分钟
     int64_t lastCategoryId = 1;            // 默认“未分类”
+    int breakDurationSeconds = 5 * 60;     // 休息时长（默认 5 分钟，60~3600 秒）
+    bool autoLoopPomodoro = false;         // 休息结束后自动开始下一轮专注
+    bool multiMonitorBreak = true;         // 全屏休息时遮罩全部显示器
+    std::wstring syncFolderPath;           // 跨设备自动同步目录（如 Syncthing/网盘同步目录）
+    std::string hotkeyToggleClock = "Ctrl+Alt+Y";
+    std::string hotkeyTogglePause = "Ctrl+Alt+P";
     std::wstring customMediaPath;          // 用户选择的休息媒体路径
     bool videoMuted = true;                // 视频默认静音
     int clockPosX = 100;

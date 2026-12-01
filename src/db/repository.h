@@ -38,6 +38,7 @@ public:
     // 跨设备数据导出与去重合并 (支持 .json 与 .db)
     bool ExportRecordsToJson(const std::wstring& filePath);
     bool ImportAndMergeFromFile(const std::wstring& filePath, SyncSummary& outSummary);
+    bool SyncWithFolder(const std::wstring& folderPath, SyncSummary& outSummary);
 
     // 崩溃容灾心跳表
     bool SaveActiveSession(const ActiveSession& session);

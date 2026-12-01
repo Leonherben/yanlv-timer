@@ -5,6 +5,7 @@
 #include <mpv/client.h>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace yanlv {
 namespace linux_ui {
@@ -32,11 +33,14 @@ private:
     BreakFullscreenGtk& operator=(const BreakFullscreenGtk&) = delete;
 
     void EnsureWindow();
+    void ShowSecondaryBlackouts(GdkDisplay* display, GdkScreen* screen, int primaryMonitor);
+    void CloseSecondaryBlackouts();
     void ReleaseMediaResources();
     bool StartMpvVideo(const std::string& path, bool muted);
     static gboolean OnCanvasDraw(GtkWidget* widget, cairo_t* cr, gpointer userData);
 
     GtkWidget* m_window = nullptr;
+    std::vector<GtkWidget*> m_blackoutWindows;
     GtkWidget* m_canvas = nullptr;
     GtkWidget* m_lblCountdown = nullptr;
     GObjPtr<GdkPixbuf> m_pixbuf;

@@ -79,6 +79,14 @@ std::filesystem::path MakeFsPath(const std::wstring& wpath) {
 #endif
 }
 
+std::wstring FsPathToWide(const std::filesystem::path& p) {
+#ifdef _WIN32
+    return p.wstring();
+#else
+    return utils::Utf8ToWide(p.string());
+#endif
+}
+
 std::string FormatDateYmd(std::time_t t) {
     std::tm tmVal{};
     utils::LocalTimeSafe(t, tmVal);
@@ -819,10 +827,26 @@ bool Repository::LoadConfig(AppConfig& config) {
                 config.clockTextColor = sVal;
             }
             else if (sKey == "show_real_time") config.showRealTimeWhenIdle = (sVal == "1");
+            else if (sKey == "break_duration_seconds") {
+                int bd = config.breakDurationSeconds;
+                if (TryParseInt(sVal, bd)) config.breakDurationSeconds = (std::clamp)(bd, 60, 3600);
+            }
+            else if (sKey == "auto_loop_pomodoro") config.autoLoopPomodoro = (sVal == "1");
+            else if (sKey == "multi_monitor_break") config.multiMonitorBreak = (sVal == "1");
+            else if (sKey == "sync_folder_path") config.syncFolderPath = utils::Utf8ToWide(sVal);
+            else if (sKey == "hotkey_toggle_clock") config.hotkeyToggleClock = sVal;
+            else if (sKey == "hotkey_toggle_pause") config.hotkeyTogglePause = sVal;
         }
     }
     if (config.clockTextColor.empty()) {
         config.clockTextColor = "#0F172A";
+    }
+    utils::HotkeySpec dummySpec{};
+    if (!utils::ParseHotkeySpec(config.hotkeyToggleClock, dummySpec)) {
+        config.hotkeyToggleClock = "Ctrl+Alt+Y";
+    }
+    if (!utils::ParseHotkeySpec(config.hotkeyTogglePause, dummySpec)) {
+        config.hotkeyTogglePause = "Ctrl+Alt+P";
     }
     return true;
 }
@@ -835,9 +859,16 @@ bool Repository::SaveConfig(const AppConfig& config) {
         return false;
     }
 
+    int clampedBreak = (std::clamp)(config.breakDurationSeconds, 60, 3600);
     bool ok = UpsertSetting(m_db, "break_mode", config.breakMode == BreakMode::Auto ? "auto" : "remind")
            && UpsertSetting(m_db, "last_duration", std::to_string(config.lastDurationSeconds))
            && UpsertSetting(m_db, "last_category", std::to_string(config.lastCategoryId))
+           && UpsertSetting(m_db, "break_duration_seconds", std::to_string(clampedBreak))
+           && UpsertSetting(m_db, "auto_loop_pomodoro", config.autoLoopPomodoro ? "1" : "0")
+           && UpsertSetting(m_db, "multi_monitor_break", config.multiMonitorBreak ? "1" : "0")
+           && UpsertSetting(m_db, "sync_folder_path", utils::WideToUtf8(config.syncFolderPath))
+           && UpsertSetting(m_db, "hotkey_toggle_clock", config.hotkeyToggleClock)
+           && UpsertSetting(m_db, "hotkey_toggle_pause", config.hotkeyTogglePause)
            && UpsertSetting(m_db, "custom_media", utils::WideToUtf8(config.customMediaPath))
            && UpsertSetting(m_db, "video_muted", config.videoMuted ? "1" : "0")
            && UpsertSetting(m_db, "clock_x", std::to_string(config.clockPosX))
@@ -1113,6 +1144,44 @@ bool Repository::ImportAndMergeFromFile(const std::wstring& filePath, SyncSummar
     }
     sqlite3_wal_checkpoint_v2(m_db, nullptr, SQLITE_CHECKPOINT_PASSIVE, nullptr, nullptr);
     return true;
+}
+
+bool Repository::SyncWithFolder(const std::wstring& folderPath, SyncSummary& outSummary) {
+    outSummary = SyncSummary{};
+    if (folderPath.empty()) return false;
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path dir = MakeFsPath(folderPath);
+    if (!fs::exists(dir, ec)) {
+        fs::create_directories(dir, ec);
+    }
+    if (ec || !fs::is_directory(dir, ec)) {
+        return false;
+    }
+
+    std::vector<fs::path> remoteFiles;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec)) continue;
+        std::string fname = entry.path().filename().string();
+        if (fname.rfind("yanlv_sync", 0) == 0 && entry.path().extension() == ".json") {
+            remoteFiles.push_back(entry.path());
+        }
+    }
+    std::sort(remoteFiles.begin(), remoteFiles.end());
+
+    for (const auto& rf : remoteFiles) {
+        SyncSummary fileSummary;
+        if (ImportAndMergeFromFile(FsPathToWide(rf), fileSummary)) {
+            outSummary.categoriesAdded += fileSummary.categoriesAdded;
+            outSummary.recordsAdded += fileSummary.recordsAdded;
+            outSummary.recordsSkipped += fileSummary.recordsSkipped;
+        }
+    }
+
+    fs::path localOut = dir / ("yanlv_sync_" + utils::GetMachineHostTag() + ".json");
+    return ExportRecordsToJson(FsPathToWide(localOut));
 }
 
 } // namespace yanlv

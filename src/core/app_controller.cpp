@@ -2,9 +2,24 @@
 #include "src/core/timer_engine.h"
 #include "src/db/repository.h"
 #include "src/utils/platform_utils.h"
+#include <algorithm>
 #include <cstdio>
 
 namespace yanlv {
+
+int AppController::RecommendedTickIntervalMs(TimerState state, bool showRealTimeWhenIdle) {
+    switch (state) {
+    case TimerState::Studying:
+    case TimerState::Breaking:
+        return 150;
+    case TimerState::Paused:
+    case TimerState::BreakPending:
+        return 500;
+    case TimerState::Idle:
+    default:
+        return showRealTimeWhenIdle ? 500 : 1000;
+    }
+}
 
 std::wstring AppController::FormatTrayTooltip(TimerState state, int64_t remainingSeconds) {
     int64_t clamped = remainingSeconds > 0 ? remainingSeconds : 0;
@@ -67,8 +82,19 @@ void AppController::Initialize(IPlatformHost* host, const AppConfig& initialConf
     });
 
     engine.SetOnBreakFinished([host]() {
+        auto& eng = TimerEngine::Instance();
+        int64_t dur = eng.GetDefaultDuration();
+        int64_t catId = eng.GetCurrentCategoryId();
+        AppConfig curCfg;
+        Repository::Instance().LoadConfig(curCfg);
+
         host->CloseBreakView();
-        host->ShowClockAfterBreak(TimerEngine::Instance().GetDefaultDuration());
+        if (curCfg.autoLoopPomodoro && dur > 0) {
+            host->OnPomodoroAutoRestarted(catId, dur);
+            eng.StartStudy(catId, dur);
+        } else {
+            host->ShowClockAfterBreak(dur);
+        }
     });
 }
 

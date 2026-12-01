@@ -6,6 +6,7 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include "src/core/timer_types.h"
+#include "src/utils/win_raii.h"
 #include <string>
 #include <functional>
 
@@ -63,19 +64,19 @@ private:
     std::string m_textColorHex = "#0F172A";
     bool m_showRealTimeWhenIdle = true;
 
-    // 绘制资源
-    HDC m_memDC = nullptr;
-    HBITMAP m_hBitmap = nullptr;
+    // 绘制资源（RAII 自动管理生命周期）
+    win_utils::MemoryDcPtr m_memDC;
+    win_utils::GdiBitmapPtr m_hBitmap;
     void* m_bitmapBits = nullptr;
-    ID2D1DCRenderTarget* m_dcRenderTarget = nullptr;
-    IDWriteTextFormat* m_textFormatTime = nullptr;
-    IDWriteTextFormat* m_textFormatStatus = nullptr;
+    win_utils::ComPtr<ID2D1DCRenderTarget> m_dcRenderTarget;
+    win_utils::ComPtr<IDWriteTextFormat> m_textFormatTime;
+    win_utils::ComPtr<IDWriteTextFormat> m_textFormatStatus;
 
-    ID2D1SolidColorBrush* m_brushBg = nullptr;
-    ID2D1SolidColorBrush* m_brushBorder = nullptr;
-    ID2D1SolidColorBrush* m_brushText = nullptr;
-    ID2D1SolidColorBrush* m_brushAccent = nullptr;
-    ID2D1SolidColorBrush* m_brushDivider = nullptr;
+    win_utils::ComPtr<ID2D1SolidColorBrush> m_brushBg;
+    win_utils::ComPtr<ID2D1SolidColorBrush> m_brushBorder;
+    win_utils::ComPtr<ID2D1SolidColorBrush> m_brushText;
+    win_utils::ComPtr<ID2D1SolidColorBrush> m_brushAccent;
+    win_utils::ComPtr<ID2D1SolidColorBrush> m_brushDivider;
     D2D1_COLOR_F m_cachedTextColor{0.06f, 0.09f, 0.16f, 1.0f};
     bool m_hasRenderedOnce = false;
 

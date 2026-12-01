@@ -3,6 +3,7 @@
 #include <shellapi.h>
 #include <objbase.h>
 #include <shlobj.h>
+#include <atomic>
 #include <string>
 #include <thread>
 
@@ -17,6 +18,7 @@
 #include "src/ui/modern_menu.h"
 #include "src/app/tray_icon.h"
 #include "src/utils/updater.h"
+#include "src/utils/platform_utils.h"
 
 namespace yanlv {
 
@@ -25,12 +27,44 @@ const wchar_t* const SINGLE_INSTANCE_MUTEX = L"Global\\YanlvTimer_SingleInstance
 const wchar_t* const HIDDEN_MSG_WINDOW_CLASS = L"YanlvMessageWindowClass";
 constexpr UINT WM_TRAY_CALLBACK = WM_USER + 101;
 constexpr UINT WM_APP_BREAK_PROMPT = WM_APP + 1;
+constexpr UINT_PTR TIMER_ID_ENGINE_TICK = 1001;
 constexpr int HOTKEY_TOGGLE_CLOCK = 1;
 constexpr int HOTKEY_TOGGLE_PAUSE = 2;
 #ifndef MOD_NOREPEAT
 #define MOD_NOREPEAT 0x4000
 #endif
-constexpr UINT_PTR TIMER_ID_ENGINE_TICK = 1001;
+std::atomic<int> g_tickIntervalMs{150};
+std::atomic<bool> g_showRealTimeIdle{true};
+
+void SyncTickTimer(HWND hMsgWnd, TimerState state, bool showRealTime) {
+    int wanted = AppController::RecommendedTickIntervalMs(state, showRealTime);
+    if (wanted != g_tickIntervalMs.load() && hMsgWnd && IsWindow(hMsgWnd)) {
+        g_tickIntervalMs.store(wanted);
+        SetTimer(hMsgWnd, TIMER_ID_ENGINE_TICK, static_cast<UINT>(wanted), nullptr);
+    }
+}
+
+void RegisterConfiguredHotkeys(HWND hMsgWnd, const AppConfig& cfg) {
+    if (!hMsgWnd || !IsWindow(hMsgWnd)) return;
+    UnregisterHotKey(hMsgWnd, HOTKEY_TOGGLE_CLOCK);
+    UnregisterHotKey(hMsgWnd, HOTKEY_TOGGLE_PAUSE);
+
+    auto regSpec = [&](int id, const std::string& raw, const char* fallback) {
+        utils::HotkeySpec spec{};
+        if (!utils::ParseHotkeySpec(raw, spec)) {
+            utils::ParseHotkeySpec(fallback, spec);
+        }
+        UINT mods = MOD_NOREPEAT;
+        if (spec.ctrl) mods |= MOD_CONTROL;
+        if (spec.alt) mods |= MOD_ALT;
+        if (spec.shift) mods |= MOD_SHIFT;
+        if (spec.super) mods |= MOD_WIN;
+        RegisterHotKey(hMsgWnd, id, mods, static_cast<UINT>(spec.key));
+    };
+
+    regSpec(HOTKEY_TOGGLE_CLOCK, cfg.hotkeyToggleClock, "Ctrl+Alt+Y");
+    regSpec(HOTKEY_TOGGLE_PAUSE, cfg.hotkeyTogglePause, "Ctrl+Alt+P");
+}
 bool g_breakPromptOpen = false;
 
 enum TrayMenuId {
@@ -182,7 +216,19 @@ LRESULT CALLBACK MessageWindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
 } // namespace yanlv
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
-    // 0. 解析命令行参数，支持开发调试模式父进程绑定 (--parent-pid <PID>)
+    // 0. 启用 Per-Monitor DPI v2 感知，避免高分屏模糊
+    using SetDpiAwarenessCtxFn = BOOL(WINAPI*)(HANDLE);
+    if (HMODULE hUser32 = GetModuleHandleW(L"user32.dll")) {
+        auto pSetDpiCtx = reinterpret_cast<SetDpiAwarenessCtxFn>(
+            reinterpret_cast<void*>(GetProcAddress(hUser32, "SetProcessDpiAwarenessContext")));
+        if (pSetDpiCtx) {
+            pSetDpiCtx(reinterpret_cast<HANDLE>(-4)); // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        } else {
+            SetProcessDPIAware();
+        }
+    }
+
+    // 解析命令行参数，支持开发调试模式父进程绑定 (--parent-pid <PID>)
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     DWORD parentPid = 0;
@@ -214,9 +260,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
     std::wstring dbPath = yanlv::GetDatabasePath();
     yanlv::Repository::Instance().Initialize(dbPath);
 
-    // 4. 加载用户配置
+    // 4. 加载用户配置，如已配置跨机同步目录则在启动时自动拉取并合入最新记录
     yanlv::AppConfig config;
     yanlv::Repository::Instance().LoadConfig(config);
+    yanlv::g_showRealTimeIdle.store(config.showRealTimeWhenIdle);
+    if (!config.syncFolderPath.empty()) {
+        yanlv::SyncSummary bootSync;
+        yanlv::Repository::Instance().SyncWithFolder(config.syncFolderPath, bootSync);
+    }
 
     // 5. 创建全局消息宿主窗口
     WNDCLASSEXW wcMsg{};
@@ -249,10 +300,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
         }
     }
 
-    // 6. 初始化系统托盘与全局快捷键 (Ctrl+Alt+Y 显示/隐藏悬浮时钟，Ctrl+Alt+P 暂停/恢复专注)
+    // 6. 初始化系统托盘与可配置全局快捷键
     yanlv::TrayIcon::Instance().Initialize(hMsgWnd, yanlv::WM_TRAY_CALLBACK);
-    RegisterHotKey(hMsgWnd, yanlv::HOTKEY_TOGGLE_CLOCK, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Y');
-    RegisterHotKey(hMsgWnd, yanlv::HOTKEY_TOGGLE_PAUSE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'P');
+    yanlv::RegisterConfiguredHotkeys(hMsgWnd, config);
 
     // 7. 创建悬浮时钟
     auto& clock = yanlv::FloatingClock::Instance();
@@ -274,6 +324,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
         yanlv::ManagementWindow::Instance().Show();
     });
 
+    yanlv::ManagementWindow::Instance().SetOnConfigSaved([hMsgWnd](const yanlv::AppConfig& savedCfg) {
+        yanlv::g_showRealTimeIdle.store(savedCfg.showRealTimeWhenIdle);
+        yanlv::RegisterConfiguredHotkeys(hMsgWnd, savedCfg);
+        yanlv::SyncTickTimer(hMsgWnd, yanlv::TimerEngine::Instance().GetState(), savedCfg.showRealTimeWhenIdle);
+    });
+
     // 9. 初始化共享应用控制器
     class WindowsPlatformHost final : public yanlv::IPlatformHost {
     public:
@@ -292,7 +348,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
             yanlv::TrayIcon::Instance().UpdateTooltip(
                 yanlv::AppController::FormatTrayTooltip(state, remainingSeconds));
         }
-        void OnTimerStateChanged(yanlv::TimerState /*newState*/) override {}
+        void OnTimerStateChanged(yanlv::TimerState newState) override {
+            yanlv::SyncTickTimer(m_msgWnd, newState, yanlv::g_showRealTimeIdle.load());
+        }
         void ShowBreakView(const std::wstring& mediaPath, bool videoMuted) override {
             m_clock.Hide();
             yanlv::BreakFullscreen::Instance().ShowBreak(mediaPath, videoMuted);
@@ -315,6 +373,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
                 L"休息时间结束，可以开始下一轮专注了。"
             );
         }
+        void OnPomodoroAutoRestarted(int64_t /*categoryId*/, int64_t durationSeconds) override {
+            m_clock.Show();
+            m_clock.UpdateDisplay(durationSeconds, yanlv::TimerState::Studying);
+            yanlv::TrayIcon::Instance().ShowNotification(
+                L"言律时钟 - 番茄钟自动连播",
+                L"休息已结束，已自动开启下一轮专注！"
+            );
+        }
 
     private:
         HWND m_msgWnd;
@@ -325,8 +391,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
     yanlv::AppController controller;
     controller.Initialize(&host, config);
 
-    // 10. 启动引擎驱动定时器 (150ms 轮询)
-    SetTimer(hMsgWnd, yanlv::TIMER_ID_ENGINE_TICK, 150, nullptr);
+    // 10. 启动动态频率引擎定时器（活跃期 150ms，待机智能降频）
+    int initInterval = yanlv::AppController::RecommendedTickIntervalMs(
+        yanlv::TimerEngine::Instance().GetState(), config.showRealTimeWhenIdle);
+    yanlv::g_tickIntervalMs.store(initInterval);
+    SetTimer(hMsgWnd, yanlv::TIMER_ID_ENGINE_TICK, static_cast<UINT>(initInterval), nullptr);
 
     // 11. 消息循环
     MSG msg;
@@ -337,10 +406,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
 
     controller.Shutdown();
 
-    // 13. 程序正常退出前仅保存时钟坐标与置顶状态 (绝不覆盖用户通过控制中心保存的各项个性化设置)
+    // 13. 程序正常退出前保存时钟坐标，并在配置了同步目录时推送最新快照
     int saveX, saveY;
     clock.GetPosition(saveX, saveY);
     yanlv::Repository::Instance().SaveClockPosition(saveX, saveY, clock.IsAlwaysOnTop());
+    yanlv::AppConfig exitCfg;
+    if (yanlv::Repository::Instance().LoadConfig(exitCfg) && !exitCfg.syncFolderPath.empty()) {
+        yanlv::SyncSummary exitSync;
+        yanlv::Repository::Instance().SyncWithFolder(exitCfg.syncFolderPath, exitSync);
+    }
 
     // 14. 资源清理
     UnregisterHotKey(hMsgWnd, yanlv::HOTKEY_TOGGLE_CLOCK);

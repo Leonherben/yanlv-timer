@@ -20,6 +20,7 @@ public:
 
     void SetOnCheckUpdateRequested(std::function<void()> cb) { m_onCheckUpdate = std::move(cb); }
     void SetOnOpenDataDirRequested(std::function<void()> cb) { m_onOpenDataDir = std::move(cb); }
+    void SetOnConfigSaved(std::function<void(const AppConfig&)> cb) { m_onConfigSaved = std::move(cb); }
 
 private:
     ManagementWindowGtk() = default;
@@ -44,6 +45,8 @@ private:
     void OnRenameCategory();
     void OnDeleteCategory();
     void OnBrowseMedia();
+    void OnBrowseSyncFolder();
+    void OnSyncNow();
     void OnSaveSettings();
     void MarkDirty();
     static gboolean OnStatsChartDraw(GtkWidget* widget, cairo_t* cr, gpointer userData);
@@ -71,6 +74,11 @@ private:
     GtkWidget* m_comboFontSize = nullptr;
     GtkWidget* m_comboTextColor = nullptr;
     GtkWidget* m_comboBreakMode = nullptr;
+    GtkWidget* m_comboBreakMinutes = nullptr;
+    GtkWidget* m_switchAutoLoop = nullptr;
+    GtkWidget* m_switchMultiMonitor = nullptr;
+    GtkWidget* m_entryHotkeyClock = nullptr;
+    GtkWidget* m_entryHotkeyPause = nullptr;
     GtkWidget* m_entryMediaPath = nullptr;
     GtkWidget* m_switchMuted = nullptr;
     GtkWidget* m_treeCategories = nullptr;
@@ -78,10 +86,12 @@ private:
     GtkWidget* m_entryNewCat = nullptr;
     GtkWidget* m_btnRenameCat = nullptr;
     GtkWidget* m_btnDeleteCat = nullptr;
+    GtkWidget* m_entrySyncFolder = nullptr;
     GtkWidget* m_lblDirty = nullptr;
     GtkWidget* m_previewCanvas = nullptr;
 
     std::string m_fullMediaPath;
+    std::string m_syncFolderPath;
     bool m_isRefreshingSettings = false;
     bool m_isRefreshingRecords = false;
 
@@ -90,6 +100,7 @@ private:
 
     std::function<void()> m_onCheckUpdate;
     std::function<void()> m_onOpenDataDir;
+    std::function<void(const AppConfig&)> m_onConfigSaved;
 };
 
 } // namespace linux_ui

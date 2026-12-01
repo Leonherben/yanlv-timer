@@ -181,7 +181,10 @@ void TimerEngine::ConfirmBreak(bool acceptBreak) {
     }
 
     if (acceptBreak) {
-        StartBreak(300);
+        AppConfig config;
+        Repository::Instance().LoadConfig(config);
+        int breakSec = std::clamp(config.breakDurationSeconds, 60, 3600);
+        StartBreak(breakSec);
     } else {
         SetState(TimerState::Idle);
         if (m_onTick) {
@@ -290,7 +293,8 @@ void TimerEngine::Update() {
             Repository::Instance().LoadConfig(config);
 
             if (config.breakMode == BreakMode::Auto) {
-                StartBreak(300);
+                int breakSec = std::clamp(config.breakDurationSeconds, 60, 3600);
+                StartBreak(breakSec);
             } else {
                 SetState(TimerState::BreakPending);
                 if (m_onBreakPrompt) {

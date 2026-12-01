@@ -7,6 +7,8 @@
 #include "src/app/resource.h"
 #include <commctrl.h>
 #include <commdlg.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 #include <shlwapi.h>
 #include <dwmapi.h>
 #include <ctime>
@@ -138,39 +140,46 @@ bool ManagementWindow::Create() {
     wcToggle.lpszClassName = TOGGLE_SWITCH_CLASS;
     RegisterClassExW(&wcToggle);
 
+    // 获取当前主屏 DPI，确保高分屏按实际比例清晰渲染
+    HDC screenDC = GetDC(nullptr);
+    m_dpi = screenDC ? GetDeviceCaps(screenDC, LOGPIXELSX) : 96;
+    if (screenDC) ReleaseDC(nullptr, screenDC);
+    if (m_dpi < 96) m_dpi = 96;
+    auto S = [this](int px) { return ScalePx(px); };
+
     // 严格遵循字体层次：正文 14px、粗体 14px、辅助说明 12px、分组标题 15px、页面主指标 20px
     m_hFont.reset(CreateFontW(
-        -14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        -S(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"
     ));
 
     m_hFontBold.reset(CreateFontW(
-        -14, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        -S(14), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"
     ));
 
     m_hFontSub.reset(CreateFontW(
-        -12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        -S(12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"
     ));
 
     m_hFontSection.reset(CreateFontW(
-        -15, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        -S(15), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"
     ));
 
     m_hFontTitle.reset(CreateFontW(
-        -20, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        -S(20), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"
     ));
 
-    int w = 864;
-    int h = 728;
+    int w = S(864);
+    int h = S(728);
     int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
     int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
 
@@ -185,7 +194,7 @@ bool ManagementWindow::Create() {
 
     if (!m_hWnd) return false;
 
-    HRGN hRgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, 16, 16);
+    HRGN hRgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, S(16), S(16));
     SetWindowRgn(m_hWnd, hRgn, TRUE);
 
     CreateModernTabs(m_hWnd);
@@ -197,21 +206,21 @@ bool ManagementWindow::Create() {
     m_hBtnCheckUpdate = CreateWindowW(
         L"BUTTON", L"检查新版本",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        24, 672, 106, 36,
+        S(24), S(672), S(106), S(36),
         m_hWnd, reinterpret_cast<HMENU>(ID_BTN_CHECK_UPDATE), hInstance, nullptr
     );
 
     m_hBtnOpenDataDir = CreateWindowW(
         L"BUTTON", L"打开数据目录",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        138, 672, 116, 36,
+        S(138), S(672), S(116), S(36),
         m_hWnd, reinterpret_cast<HMENU>(ID_BTN_OPEN_DATA_DIR), hInstance, nullptr
     );
 
     m_hBtnSaveSettings = CreateWindowW(
         L"BUTTON", L"保存并应用",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        704, 670, 136, 40,
+        S(704), S(670), S(136), S(40),
         m_hWnd, reinterpret_cast<HMENU>(ID_BTN_SAVE_SETTINGS), hInstance, nullptr
     );
 
@@ -221,26 +230,27 @@ bool ManagementWindow::Create() {
 
 void ManagementWindow::CreateModernTabs(HWND hWnd) {
     HINSTANCE hInstance = GetModuleHandle(nullptr);
+    auto S = [this](int px) { return ScalePx(px); };
 
     // 顶部三大 Tab 导航
     m_hBtnTabStats = CreateWindowW(
         L"BUTTON", L"学习看板",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        180, 6, 96, 44,
+        S(180), S(6), S(96), S(44),
         hWnd, reinterpret_cast<HMENU>(ID_TAB_STATS), hInstance, nullptr
     );
 
     m_hBtnTabRecords = CreateWindowW(
         L"BUTTON", L"专注记录",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        282, 6, 96, 44,
+        S(282), S(6), S(96), S(44),
         hWnd, reinterpret_cast<HMENU>(ID_TAB_RECORDS), hInstance, nullptr
     );
 
     m_hBtnTabSettings = CreateWindowW(
         L"BUTTON", L"设置",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        384, 6, 80, 44,
+        S(384), S(6), S(80), S(44),
         hWnd, reinterpret_cast<HMENU>(ID_TAB_SETTINGS), hInstance, nullptr
     );
 
@@ -248,58 +258,59 @@ void ManagementWindow::CreateModernTabs(HWND hWnd) {
     m_hBtnWinMin = CreateWindowW(
         L"BUTTON", L"—",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        864 - 82, 10, 32, 32,
+        S(864 - 82), S(10), S(32), S(32),
         hWnd, reinterpret_cast<HMENU>(ID_BTN_WIN_MIN), hInstance, nullptr
     );
 
     m_hBtnWinClose = CreateWindowW(
         L"BUTTON", L"✕",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        864 - 44, 10, 32, 32,
+        S(864 - 44), S(10), S(32), S(32),
         hWnd, reinterpret_cast<HMENU>(ID_BTN_WIN_CLOSE), hInstance, nullptr
     );
 }
 
 void ManagementWindow::CreateStatsPage(HWND hWnd) {
     HINSTANCE hInstance = GetModuleHandle(nullptr);
+    auto S = [this](int px) { return ScalePx(px); };
     m_hPanelStats = CreateWindowExW(
         0, TAB_PANEL_CLASS, nullptr,
         WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
-        0, 52, 848, 606,
+        0, S(52), S(848), S(606),
         hWnd, nullptr, hInstance, nullptr
     );
     SetWindowLongPtrW(m_hPanelStats, GWLP_USERDATA, 1);
 
     // 今日学习
-    HWND hGrpToday = CreateWindowW(L"STATIC", L"今日专注", WS_CHILD | WS_VISIBLE, 42, 22, 350, 22, m_hPanelStats, nullptr, hInstance, nullptr);
+    HWND hGrpToday = CreateWindowW(L"STATIC", L"今日专注", WS_CHILD | WS_VISIBLE, S(42), S(22), S(350), S(22), m_hPanelStats, nullptr, hInstance, nullptr);
     SendMessage(hGrpToday, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSection.get()), TRUE);
 
-    m_hStaticToday = CreateWindowW(L"STATIC", L"今日学习：0分 0秒 (0次)", WS_CHILD | WS_VISIBLE, 42, 48, 350, 32, m_hPanelStats, nullptr, hInstance, nullptr);
+    m_hStaticToday = CreateWindowW(L"STATIC", L"今日学习：0分 0秒 (0次)", WS_CHILD | WS_VISIBLE, S(42), S(48), S(350), S(32), m_hPanelStats, nullptr, hInstance, nullptr);
     SendMessage(m_hStaticToday, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontTitle.get()), TRUE);
 
     // 累计学习
-    HWND hGrpTotal = CreateWindowW(L"STATIC", L"累计专注", WS_CHILD | WS_VISIBLE, 420, 22, 350, 22, m_hPanelStats, nullptr, hInstance, nullptr);
+    HWND hGrpTotal = CreateWindowW(L"STATIC", L"累计专注", WS_CHILD | WS_VISIBLE, S(420), S(22), S(350), S(22), m_hPanelStats, nullptr, hInstance, nullptr);
     SendMessage(hGrpTotal, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSection.get()), TRUE);
 
-    m_hStaticTotal = CreateWindowW(L"STATIC", L"累计总计：0分 0秒 (0次)", WS_CHILD | WS_VISIBLE, 420, 48, 350, 32, m_hPanelStats, nullptr, hInstance, nullptr);
+    m_hStaticTotal = CreateWindowW(L"STATIC", L"累计总计：0分 0秒 (0次)", WS_CHILD | WS_VISIBLE, S(420), S(48), S(350), S(32), m_hPanelStats, nullptr, hInstance, nullptr);
     SendMessage(m_hStaticTotal, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontTitle.get()), TRUE);
 
     // 近7日专注趋势柱状图
     m_hStatsChartWnd = CreateWindowExW(
         0, STATS_CHART_CLASS, nullptr,
         WS_CHILD | WS_VISIBLE,
-        42, 92, 764, 152,
+        S(42), S(92), S(764), S(152),
         m_hPanelStats, reinterpret_cast<HMENU>(ID_STATS_CHART), hInstance, nullptr
     );
 
     // 类别分布列表
-    HWND hGrpCat = CreateWindowW(L"STATIC", L"类别专注分布明细", WS_CHILD | WS_VISIBLE, 42, 258, 350, 22, m_hPanelStats, nullptr, hInstance, nullptr);
+    HWND hGrpCat = CreateWindowW(L"STATIC", L"类别专注分布明细", WS_CHILD | WS_VISIBLE, S(42), S(258), S(350), S(22), m_hPanelStats, nullptr, hInstance, nullptr);
     SendMessage(hGrpCat, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSection.get()), TRUE);
 
     m_hListCatStats = CreateWindowExW(
         WS_EX_CLIENTEDGE, WC_LISTVIEWW, nullptr,
         WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL,
-        42, 286, 764, 290,
+        S(42), S(286), S(764), S(290),
         m_hPanelStats, nullptr, hInstance, nullptr
     );
     SendMessage(m_hListCatStats, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
@@ -309,38 +320,39 @@ void ManagementWindow::CreateStatsPage(HWND hWnd) {
     col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
 
     col.pszText = const_cast<LPWSTR>(L"专注分类");
-    col.cx = 260;
+    col.cx = S(260);
     col.iSubItem = 0;
     ListView_InsertColumn(m_hListCatStats, 0, &col);
 
     col.pszText = const_cast<LPWSTR>(L"专注时长");
-    col.cx = 260;
+    col.cx = S(260);
     col.iSubItem = 1;
     ListView_InsertColumn(m_hListCatStats, 1, &col);
 
     col.pszText = const_cast<LPWSTR>(L"专注完成次数");
-    col.cx = 220;
+    col.cx = S(220);
     col.iSubItem = 2;
     ListView_InsertColumn(m_hListCatStats, 2, &col);
 }
 
 void ManagementWindow::CreateRecordsPage(HWND hWnd) {
     HINSTANCE hInstance = GetModuleHandle(nullptr);
+    auto S = [this](int px) { return ScalePx(px); };
     m_hPanelRecords = CreateWindowExW(
         0, TAB_PANEL_CLASS, nullptr,
         WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
-        0, 52, 848, 606,
+        0, S(52), S(848), S(606),
         hWnd, nullptr, hInstance, nullptr
     );
     SetWindowLongPtrW(m_hPanelRecords, GWLP_USERDATA, 2);
 
-    HWND hLblFilter = CreateWindowW(L"STATIC", L"筛选类别：", WS_CHILD | WS_VISIBLE, 42, 24, 72, 20, m_hPanelRecords, nullptr, hInstance, nullptr);
+    HWND hLblFilter = CreateWindowW(L"STATIC", L"筛选类别：", WS_CHILD | WS_VISIBLE, S(42), S(24), S(72), S(20), m_hPanelRecords, nullptr, hInstance, nullptr);
     SendMessage(hLblFilter, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
 
     m_hComboFilter = CreateWindowW(
         L"COMBOBOX", nullptr,
         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-        116, 20, 152, 240,
+        S(116), S(20), S(152), S(240),
         m_hPanelRecords, reinterpret_cast<HMENU>(ID_COMBO_FILTER), hInstance, nullptr
     );
     SendMessage(m_hComboFilter, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
@@ -348,35 +360,35 @@ void ManagementWindow::CreateRecordsPage(HWND hWnd) {
     m_hBtnExportData = CreateWindowW(
         L"BUTTON", L"导出 JSON",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        282, 18, 96, 32,
+        S(282), S(18), S(96), S(32),
         m_hPanelRecords, reinterpret_cast<HMENU>(ID_BTN_EXPORT_DATA), hInstance, nullptr
     );
 
     m_hBtnImportMerge = CreateWindowW(
         L"BUTTON", L"导入合并",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        386, 18, 96, 32,
+        S(386), S(18), S(96), S(32),
         m_hPanelRecords, reinterpret_cast<HMENU>(ID_BTN_IMPORT_MERGE), hInstance, nullptr
     );
 
     m_hBtnChangeCat = CreateWindowW(
         L"BUTTON", L"修改记录分类",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        520, 18, 136, 32,
+        S(520), S(18), S(136), S(32),
         m_hPanelRecords, reinterpret_cast<HMENU>(ID_BTN_CHANGE_CAT), hInstance, nullptr
     );
 
     m_hBtnDeleteRecord = CreateWindowW(
         L"BUTTON", L"删除选定记录",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        670, 18, 136, 32,
+        S(670), S(18), S(136), S(32),
         m_hPanelRecords, reinterpret_cast<HMENU>(ID_BTN_DELETE_RECORD), hInstance, nullptr
     );
 
     m_hListRecords = CreateWindowExW(
         WS_EX_CLIENTEDGE, WC_LISTVIEWW, nullptr,
         WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL,
-        42, 64, 764, 505,
+        S(42), S(64), S(764), S(505),
         m_hPanelRecords, reinterpret_cast<HMENU>(ID_LIST_RECORDS), hInstance, nullptr
     );
     SendMessage(m_hListRecords, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
@@ -386,27 +398,28 @@ void ManagementWindow::CreateRecordsPage(HWND hWnd) {
     col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
 
     col.pszText = const_cast<LPWSTR>(L"完成时间");
-    col.cx = 240;
+    col.cx = S(240);
     col.iSubItem = 0;
     ListView_InsertColumn(m_hListRecords, 0, &col);
 
     col.pszText = const_cast<LPWSTR>(L"专注分类");
-    col.cx = 240;
+    col.cx = S(240);
     col.iSubItem = 1;
     ListView_InsertColumn(m_hListRecords, 1, &col);
 
     col.pszText = const_cast<LPWSTR>(L"专注时长");
-    col.cx = 260;
+    col.cx = S(260);
     col.iSubItem = 2;
     ListView_InsertColumn(m_hListRecords, 2, &col);
 }
 
 void ManagementWindow::CreateSettingsPage(HWND hWnd) {
     HINSTANCE hInstance = GetModuleHandle(nullptr);
+    auto S = [this](int px) { return ScalePx(px); };
     m_hPanelSettings = CreateWindowExW(
         0, TAB_PANEL_CLASS, nullptr,
         WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
-        0, 52, 848, 606,
+        0, S(52), S(848), S(606),
         hWnd, nullptr, hInstance, nullptr
     );
     SetWindowLongPtrW(m_hPanelSettings, GWLP_USERDATA, 3); // 3 标识设置面板
@@ -414,39 +427,36 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
     // ==========================================
     // 卡片 1：悬浮时钟 (x=24, y=56, w=450, h=194)
     // ==========================================
-    // 待机显示
-    HWND hLblIdle = CreateWindowW(L"STATIC", L"待机显示", WS_CHILD | WS_VISIBLE, 42, 108, 80, 20, m_hPanelSettings, nullptr, hInstance, nullptr);
+    HWND hLblIdle = CreateWindowW(L"STATIC", L"待机显示", WS_CHILD | WS_VISIBLE, S(42), S(108), S(80), S(20), m_hPanelSettings, nullptr, hInstance, nullptr);
     SendMessage(hLblIdle, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
 
     m_hSegIdleMode = CreateWindowW(
         SEGMENTED_CONTROL_CLASS, L"当前时间|计划倒计时",
         WS_CHILD | WS_VISIBLE,
-        240, 102, 214, 32,
+        S(240), S(102), S(214), S(32),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_SEG_IDLE_MODE), hInstance, nullptr
     );
 
-    // 背景不透明度
-    HWND hLblOpac = CreateWindowW(L"STATIC", L"背景不透明度", WS_CHILD | WS_VISIBLE, 42, 148, 100, 20, m_hPanelSettings, nullptr, hInstance, nullptr);
+    HWND hLblOpac = CreateWindowW(L"STATIC", L"背景不透明度", WS_CHILD | WS_VISIBLE, S(42), S(148), S(100), S(20), m_hPanelSettings, nullptr, hInstance, nullptr);
     SendMessage(hLblOpac, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
 
     m_hSliderOpacity = CreateWindowW(
         SLIDER_CONTROL_CLASS, nullptr,
         WS_CHILD | WS_VISIBLE,
-        180, 146, 210, 24,
+        S(180), S(146), S(210), S(24),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_SLIDER_OPACITY), hInstance, nullptr
     );
 
-    m_hStaticOpacityVal = CreateWindowW(L"STATIC", L"85%", WS_CHILD | WS_VISIBLE | SS_RIGHT, 400, 148, 54, 20, m_hPanelSettings, nullptr, hInstance, nullptr);
+    m_hStaticOpacityVal = CreateWindowW(L"STATIC", L"85%", WS_CHILD | WS_VISIBLE | SS_RIGHT, S(400), S(148), S(54), S(20), m_hPanelSettings, nullptr, hInstance, nullptr);
     SendMessage(m_hStaticOpacityVal, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontBold.get()), TRUE);
 
-    // 时间大小与文字颜色
-    HWND hLblFont = CreateWindowW(L"STATIC", L"时间大小", WS_CHILD | WS_VISIBLE, 42, 184, 80, 18, m_hPanelSettings, nullptr, hInstance, nullptr);
+    HWND hLblFont = CreateWindowW(L"STATIC", L"时间大小", WS_CHILD | WS_VISIBLE, S(42), S(184), S(80), S(18), m_hPanelSettings, nullptr, hInstance, nullptr);
     SendMessage(hLblFont, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSub.get()), TRUE);
 
     m_hComboFontSize = CreateWindowW(
         L"COMBOBOX", nullptr,
         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-        42, 204, 190, 180,
+        S(42), S(204), S(190), S(180),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_COMBO_FONT_SIZE), hInstance, nullptr
     );
     SendMessage(m_hComboFontSize, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
@@ -455,13 +465,13 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
     SendMessageW(m_hComboFontSize, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"醒目 · 26 pt"));
     SendMessageW(m_hComboFontSize, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"特大 · 32 pt"));
 
-    HWND hLblCol = CreateWindowW(L"STATIC", L"文字颜色", WS_CHILD | WS_VISIBLE, 254, 184, 80, 18, m_hPanelSettings, nullptr, hInstance, nullptr);
+    HWND hLblCol = CreateWindowW(L"STATIC", L"文字颜色", WS_CHILD | WS_VISIBLE, S(254), S(184), S(80), S(18), m_hPanelSettings, nullptr, hInstance, nullptr);
     SendMessage(hLblCol, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSub.get()), TRUE);
 
     m_hComboTextColor = CreateWindowW(
         L"COMBOBOX", nullptr,
         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-        254, 204, 200, 180,
+        S(254), S(204), S(200), S(180),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_COMBO_TEXT_COLOR), hInstance, nullptr
     );
     SendMessage(m_hComboTextColor, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
@@ -478,30 +488,56 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
     m_hClockPreviewWnd = CreateWindowExW(
         0, CLOCK_PREVIEW_CLASS, nullptr,
         WS_CHILD | WS_VISIBLE,
-        506, 96, 300, 124,
+        S(506), S(96), S(300), S(124),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_CLOCK_PREVIEW), hInstance, nullptr
     );
 
     // ==========================================
-    // 卡片 3：休息设置 (x=24, y=262, w=800, h=160)
+    // 卡片 3：休息、循环与全局热键 (x=24, y=262, w=800, h=160)
     // ==========================================
-    HWND hLblFinish = CreateWindowW(L"STATIC", L"专注结束后", WS_CHILD | WS_VISIBLE, 42, 312, 100, 20, m_hPanelSettings, nullptr, hInstance, nullptr);
+    HWND hLblFinish = CreateWindowW(L"STATIC", L"专注结束", WS_CHILD | WS_VISIBLE, S(42), S(312), S(70), S(20), m_hPanelSettings, nullptr, hInstance, nullptr);
     SendMessage(hLblFinish, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
+
+    HWND hLblBreakDur = CreateWindowW(L"STATIC", L"休息时长", WS_CHILD | WS_VISIBLE, S(218), S(312), S(68), S(20), m_hPanelSettings, nullptr, hInstance, nullptr);
+    SendMessage(hLblBreakDur, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
+
+    m_hComboBreakMinutes = CreateWindowW(
+        L"COMBOBOX", nullptr,
+        WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+        S(290), S(308), S(94), S(180),
+        m_hPanelSettings, reinterpret_cast<HMENU>(ID_COMBO_BREAK_MINUTES), hInstance, nullptr
+    );
+    SendMessage(m_hComboBreakMinutes, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
+    SendMessageW(m_hComboBreakMinutes, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"3 分钟"));
+    SendMessageW(m_hComboBreakMinutes, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"5 分钟"));
+    SendMessageW(m_hComboBreakMinutes, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"10 分钟"));
+    SendMessageW(m_hComboBreakMinutes, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"15 分钟"));
+    SendMessageW(m_hComboBreakMinutes, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"20 分钟"));
+
+    HWND hLblLoop = CreateWindowW(L"STATIC", L"自动连播", WS_CHILD | WS_VISIBLE, S(404), S(312), S(68), S(20), m_hPanelSettings, nullptr, hInstance, nullptr);
+    SendMessage(hLblLoop, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
+
+    m_hToggleAutoLoop = CreateWindowW(
+        TOGGLE_SWITCH_CLASS, nullptr,
+        WS_CHILD | WS_VISIBLE,
+        S(476), S(310), S(44), S(24),
+        m_hPanelSettings, reinterpret_cast<HMENU>(ID_TOGGLE_AUTO_LOOP), hInstance, nullptr
+    );
 
     m_hSegBreakMode = CreateWindowW(
         SEGMENTED_CONTROL_CLASS, L"自动全屏休息|先提醒我",
         WS_CHILD | WS_VISIBLE,
-        590, 306, 214, 32,
+        S(590), S(306), S(214), S(32),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_SEG_BREAK_MODE), hInstance, nullptr
     );
 
-    HWND hLblMedia = CreateWindowW(L"STATIC", L"休息背景", WS_CHILD | WS_VISIBLE, 42, 350, 80, 20, m_hPanelSettings, nullptr, hInstance, nullptr);
+    HWND hLblMedia = CreateWindowW(L"STATIC", L"休息背景", WS_CHILD | WS_VISIBLE, S(42), S(350), S(80), S(20), m_hPanelSettings, nullptr, hInstance, nullptr);
     SendMessage(hLblMedia, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
 
     m_hEditMediaPath = CreateWindowExW(
         0, L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | ES_READONLY,
-        126, 348, 552, 24,
+        S(126), S(348), S(552), S(24),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_EDIT_MEDIA_PATH), hInstance, nullptr
     );
     SendMessage(m_hEditMediaPath, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
@@ -509,27 +545,56 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
     m_hBtnBrowseMedia = CreateWindowW(
         L"BUTTON", L"更换文件",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        696, 343, 108, 34,
+        S(696), S(343), S(108), S(34),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_BTN_BROWSE_MEDIA), hInstance, nullptr
     );
 
-    HWND hLblMuted = CreateWindowW(L"STATIC", L"静音播放", WS_CHILD | WS_VISIBLE, 42, 392, 80, 20, m_hPanelSettings, nullptr, hInstance, nullptr);
+    HWND hLblMuted = CreateWindowW(L"STATIC", L"静音播放", WS_CHILD | WS_VISIBLE, S(42), S(392), S(66), S(20), m_hPanelSettings, nullptr, hInstance, nullptr);
     SendMessage(hLblMuted, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
 
     m_hToggleVideoMuted = CreateWindowW(
         TOGGLE_SWITCH_CLASS, nullptr,
         WS_CHILD | WS_VISIBLE,
-        760, 390, 44, 24,
+        S(112), S(390), S(44), S(24),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_TOGGLE_VIDEO_MUTED), hInstance, nullptr
     );
 
+    HWND hLblMultiMon = CreateWindowW(L"STATIC", L"多屏遮罩", WS_CHILD | WS_VISIBLE, S(182), S(392), S(68), S(20), m_hPanelSettings, nullptr, hInstance, nullptr);
+    SendMessage(hLblMultiMon, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
+
+    m_hToggleMultiMonitor = CreateWindowW(
+        TOGGLE_SWITCH_CLASS, nullptr,
+        WS_CHILD | WS_VISIBLE,
+        S(254), S(390), S(44), S(24),
+        m_hPanelSettings, reinterpret_cast<HMENU>(ID_TOGGLE_MULTI_MONITOR), hInstance, nullptr
+    );
+
+    HWND hLblHotkeys = CreateWindowW(L"STATIC", L"热键(显隐/暂停)", WS_CHILD | WS_VISIBLE, S(330), S(392), S(116), S(20), m_hPanelSettings, nullptr, hInstance, nullptr);
+    SendMessage(hLblHotkeys, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
+
+    m_hEditHotkeyClock = CreateWindowExW(
+        0, L"EDIT", L"Ctrl+Alt+Y",
+        WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+        S(452), S(389), S(168), S(26),
+        m_hPanelSettings, reinterpret_cast<HMENU>(ID_EDIT_HOTKEY_CLOCK), hInstance, nullptr
+    );
+    SendMessage(m_hEditHotkeyClock, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
+
+    m_hEditHotkeyPause = CreateWindowExW(
+        0, L"EDIT", L"Ctrl+Alt+P",
+        WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+        S(632), S(389), S(172), S(26),
+        m_hPanelSettings, reinterpret_cast<HMENU>(ID_EDIT_HOTKEY_PAUSE), hInstance, nullptr
+    );
+    SendMessage(m_hEditHotkeyPause, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
+
     // ==========================================
-    // 卡片 4：专注类别 (x=24, y=434, w=800, h=164)
+    // 卡片 4：专注类别与跨机同步目录 (x=24, y=434, w=800, h=164)
     // ==========================================
     m_hListCategories = CreateWindowExW(
         0, L"LISTBOX", nullptr,
         WS_CHILD | WS_VISIBLE | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | WS_VSCROLL,
-        42, 482, 330, 102,
+        S(42), S(482), S(330), S(102),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_LIST_CATEGORIES), hInstance, nullptr
     );
     SendMessage(m_hListCategories, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
@@ -537,7 +602,7 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
     m_hEditNewCat = CreateWindowExW(
         0, L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
-        388, 482, 256, 32,
+        S(388), S(480), S(256), S(30),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_EDIT_NEW_CAT), hInstance, nullptr
     );
     SendMessage(m_hEditNewCat, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
@@ -547,22 +612,47 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
     m_hBtnAddCat = CreateWindowW(
         L"BUTTON", L"添加类别",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        654, 482, 150, 32,
+        S(654), S(480), S(150), S(30),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_BTN_ADD_CAT), hInstance, nullptr
     );
 
     m_hBtnRenameCat = CreateWindowW(
         L"BUTTON", L"重命名",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        388, 524, 124, 30,
+        S(388), S(518), S(124), S(28),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_BTN_RENAME_CAT), hInstance, nullptr
     );
 
     m_hBtnDeleteCat = CreateWindowW(
         L"BUTTON", L"删除类别",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        520, 524, 124, 30,
+        S(520), S(518), S(124), S(28),
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_BTN_DELETE_CAT), hInstance, nullptr
+    );
+
+    HWND hLblSync = CreateWindowW(L"STATIC", L"同步目录", WS_CHILD | WS_VISIBLE, S(388), S(559), S(64), S(20), m_hPanelSettings, nullptr, hInstance, nullptr);
+    SendMessage(hLblSync, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
+
+    m_hEditSyncFolder = CreateWindowExW(
+        0, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL | ES_READONLY,
+        S(454), S(556), S(210), S(26),
+        m_hPanelSettings, reinterpret_cast<HMENU>(ID_EDIT_SYNC_FOLDER), hInstance, nullptr
+    );
+    SendMessage(m_hEditSyncFolder, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
+
+    m_hBtnBrowseSync = CreateWindowW(
+        L"BUTTON", L"选择",
+        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+        S(672), S(555), S(62), S(28),
+        m_hPanelSettings, reinterpret_cast<HMENU>(ID_BTN_BROWSE_SYNC), hInstance, nullptr
+    );
+
+    m_hBtnSyncNow = CreateWindowW(
+        L"BUTTON", L"立即同步",
+        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+        S(740), S(555), S(64), S(28),
+        m_hPanelSettings, reinterpret_cast<HMENU>(ID_BTN_SYNC_NOW), hInstance, nullptr
     );
 }
 
@@ -685,6 +775,7 @@ void ManagementWindow::RefreshRecords() {
 }
 
 void ManagementWindow::RefreshSettings() {
+    m_isRefreshingSettings = true;
     AppConfig config;
     Repository::Instance().LoadConfig(config);
 
@@ -716,10 +807,23 @@ void ManagementWindow::RefreshSettings() {
     else if (config.clockTextColor == "#FFFFFF") colorSel = 5;
     SendMessage(m_hComboTextColor, CB_SETCURSEL, colorSel, 0);
 
-    // 5. 休息模式
+    // 5. 休息模式、休息时长、自动连播、多屏遮罩与快捷键
     SendMessage(m_hSegBreakMode, BM_SETCHECK, (config.breakMode == BreakMode::Auto) ? 0 : 1, 0);
 
-    // 6. 媒体文件路径
+    int breakMins = config.breakDurationSeconds / 60;
+    int breakIdx = 1; // 默认 5 分钟
+    if (breakMins <= 3) breakIdx = 0;
+    else if (breakMins <= 5) breakIdx = 1;
+    else if (breakMins <= 10) breakIdx = 2;
+    else if (breakMins <= 15) breakIdx = 3;
+    else breakIdx = 4;
+    SendMessage(m_hComboBreakMinutes, CB_SETCURSEL, breakIdx, 0);
+    SendMessage(m_hToggleAutoLoop, BM_SETCHECK, config.autoLoopPomodoro ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessage(m_hToggleMultiMonitor, BM_SETCHECK, config.multiMonitorBreak ? BST_CHECKED : BST_UNCHECKED, 0);
+    SetWindowTextW(m_hEditHotkeyClock, utils::Utf8ToWide(config.hotkeyToggleClock).c_str());
+    SetWindowTextW(m_hEditHotkeyPause, utils::Utf8ToWide(config.hotkeyTogglePause).c_str());
+
+    // 6. 媒体文件路径 & 跨机同步目录
     m_fullMediaPath = config.customMediaPath;
     if (!m_fullMediaPath.empty()) {
         const wchar_t* fileName = PathFindFileNameW(m_fullMediaPath.c_str());
@@ -728,6 +832,9 @@ void ManagementWindow::RefreshSettings() {
         SetWindowTextW(m_hEditMediaPath, L"🎞  默认内置休息壁纸 (default_relax.jpg)");
     }
     UpdateMediaTooltip();
+
+    m_syncFolderPath = config.syncFolderPath;
+    SetWindowTextW(m_hEditSyncFolder, m_syncFolderPath.empty() ? L"(未启用，仅本地保存)" : m_syncFolderPath.c_str());
 
     // 7. 静音播放开关
     SendMessage(m_hToggleVideoMuted, BM_SETCHECK, config.videoMuted ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -747,6 +854,7 @@ void ManagementWindow::RefreshSettings() {
     }
 
     SetDirty(false);
+    m_isRefreshingSettings = false;
     UpdatePreview();
 }
 
@@ -987,9 +1095,84 @@ void ManagementWindow::OnImportMerge() {
     }
 }
 
+void ManagementWindow::OnBrowseSyncFolder() {
+    win_utils::ComPtr<IFileOpenDialog> pDlg;
+    HRESULT hr = CoCreateInstance(
+        CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(pDlg.GetAddressOf())
+    );
+    if (FAILED(hr) || !pDlg) return;
+
+    DWORD opts = 0;
+    pDlg->GetOptions(&opts);
+    pDlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    pDlg->SetTitle(L"选择跨设备自动同步目录 (如 OneDrive / Syncthing 目录)");
+
+    if (SUCCEEDED(pDlg->Show(m_hWnd))) {
+        win_utils::ComPtr<IShellItem> pItem;
+        if (SUCCEEDED(pDlg->GetResult(pItem.GetAddressOf())) && pItem) {
+            PWSTR pszPath = nullptr;
+            if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                m_syncFolderPath = pszPath;
+                CoTaskMemFree(pszPath);
+                SetWindowTextW(m_hEditSyncFolder, m_syncFolderPath.c_str());
+                SetDirty(true);
+            }
+        }
+    }
+}
+
+void ManagementWindow::OnSyncNow() {
+    if (m_syncFolderPath.empty()) {
+        MessageBoxW(m_hWnd, L"请先点击“选择”按钮设置跨设备同步目录。", L"提示", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+
+    SyncSummary summary;
+    if (Repository::Instance().SyncWithFolder(m_syncFolderPath, summary)) {
+        RefreshAll();
+        std::wstringstream ss;
+        ss << L"同步目录互相同步完成：\n\n"
+           << L"• 新增专注分类：" << summary.categoriesAdded << L" 个\n"
+           << L"• 合并远程记录：" << summary.recordsAdded << L" 条\n"
+           << L"• 自动去重跳过：" << summary.recordsSkipped << L" 条\n"
+           << L"• 已导出本机最新快照";
+        MessageBoxW(m_hWnd, ss.str().c_str(), L"同步成功", MB_OK | MB_ICONINFORMATION);
+    } else {
+        MessageBoxW(m_hWnd, L"同步失败：请检查同步目录是否存在且具备读写权限。", L"同步失败", MB_OK | MB_ICONERROR);
+    }
+}
+
 void ManagementWindow::OnSaveSettings() {
     AppConfig config;
     Repository::Instance().LoadConfig(config);
+
+    // 0. 校验全局快捷键语法
+    wchar_t hkClockBuf[64] = {0};
+    wchar_t hkPauseBuf[64] = {0};
+    GetWindowTextW(m_hEditHotkeyClock, hkClockBuf, 64);
+    GetWindowTextW(m_hEditHotkeyPause, hkPauseBuf, 64);
+
+    utils::HotkeySpec clockSpec{};
+    utils::HotkeySpec pauseSpec{};
+    if (!utils::ParseHotkeySpec(utils::WideToUtf8(hkClockBuf), clockSpec) ||
+        !utils::ParseHotkeySpec(utils::WideToUtf8(hkPauseBuf), pauseSpec)) {
+        MessageBoxW(
+            m_hWnd,
+            L"全局快捷键格式无效。\n请使用类似 Ctrl+Alt+Y、Ctrl+Shift+P 的组合（至少包含一个修饰键和一个字母/数字键）。",
+            L"保存失败",
+            MB_OK | MB_ICONWARNING
+        );
+        return;
+    }
+    config.hotkeyToggleClock = utils::FormatHotkeySpec(clockSpec);
+    config.hotkeyTogglePause = utils::FormatHotkeySpec(pauseSpec);
+    if (config.hotkeyToggleClock == config.hotkeyTogglePause) {
+        MessageBoxW(m_hWnd, L"两个全局快捷键不能相同。", L"保存失败", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    SetWindowTextW(m_hEditHotkeyClock, utils::Utf8ToWide(config.hotkeyToggleClock).c_str());
+    SetWindowTextW(m_hEditHotkeyPause, utils::Utf8ToWide(config.hotkeyTogglePause).c_str());
 
     // 1. 待机显示模式
     config.showRealTimeWhenIdle = (SendMessage(m_hSegIdleMode, BM_GETCHECK, 0, 0) == 0);
@@ -1014,12 +1197,21 @@ void ManagementWindow::OnSaveSettings() {
     // 5. 保留当前窗口置顶状态（避免覆盖用户在右键菜单的切换）
     config.alwaysOnTop = FloatingClock::Instance().IsAlwaysOnTop();
 
-    // 6. 休息设置
+    // 6. 休息、连播与多屏设置
     if (SendMessage(m_hSegBreakMode, BM_GETCHECK, 0, 0) == 0) {
         config.breakMode = BreakMode::Auto;
     } else {
         config.breakMode = BreakMode::Remind;
     }
+
+    int breakIdx = static_cast<int>(SendMessage(m_hComboBreakMinutes, CB_GETCURSEL, 0, 0));
+    const int breakSecs[] = { 180, 300, 600, 900, 1200 };
+    if (breakIdx >= 0 && breakIdx < 5) {
+        config.breakDurationSeconds = breakSecs[breakIdx];
+    }
+    config.autoLoopPomodoro = (SendMessage(m_hToggleAutoLoop, BM_GETCHECK, 0, 0) == BST_CHECKED);
+    config.multiMonitorBreak = (SendMessage(m_hToggleMultiMonitor, BM_GETCHECK, 0, 0) == BST_CHECKED);
+    config.syncFolderPath = m_syncFolderPath;
 
     config.customMediaPath = m_fullMediaPath;
     config.videoMuted = (SendMessage(m_hToggleVideoMuted, BM_GETCHECK, 0, 0) == BST_CHECKED);
@@ -1033,8 +1225,11 @@ void ManagementWindow::OnSaveSettings() {
     // 持久化保存
     Repository::Instance().SaveConfig(config);
 
-    // 立即生效到桌面悬浮时钟
+    // 立即生效到桌面悬浮时钟与宿主热键/轮询节奏
     FloatingClock::Instance().ApplyConfig(config);
+    if (m_onConfigSaved) {
+        m_onConfigSaved(config);
+    }
 
     SetDirty(false);
 }
@@ -1061,7 +1256,7 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
         return 1;
     case WM_LBUTTONDOWN: {
         POINT pt = { static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)) };
-        if (pt.y < 52) {
+        if (pt.y < ScalePx(52)) {
             HWND hChild = ChildWindowFromPoint(hWnd, pt);
             if (hChild == hWnd || hChild == nullptr) {
                 ReleaseCapture();
@@ -1078,28 +1273,29 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
         GetClientRect(hWnd, &rc);
         int w = rc.right - rc.left;
         int h = rc.bottom - rc.top;
+        int navH = ScalePx(52);
 
         HDC memDC = CreateCompatibleDC(hdc);
         HBITMAP hBmp = CreateCompatibleBitmap(hdc, w, h);
         HGDIOBJ oldBmp = SelectObject(memDC, hBmp);
 
-        // 1. 顶部白色导航栏背景 (0..52)
-        RECT rcNav = { 0, 0, w, 52 };
+        // 1. 顶部白色导航栏背景 (0..navH)
+        RECT rcNav = { 0, 0, w, navH };
         FillRect(memDC, &rcNav, reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
 
         // 2. 顶部左侧品牌文字 "⏱ 言律时钟" + "控制中心" 标签
         SetBkMode(memDC, TRANSPARENT);
         SelectObject(memDC, m_hFontBold.get());
         SetTextColor(memDC, RGB(15, 23, 42)); // Slate-900
-        RECT rcBrand = { 20, 14, 110, 38 };
+        RECT rcBrand = { ScalePx(20), ScalePx(14), ScalePx(110), ScalePx(38) };
         DrawTextW(memDC, L"⏱ 言律时钟", -1, &rcBrand, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-        RECT rcTag = { 112, 16, 172, 36 };
+        RECT rcTag = { ScalePx(112), ScalePx(16), ScalePx(172), ScalePx(36) };
         HBRUSH hTagBr = CreateSolidBrush(RGB(241, 245, 249)); // #F1F5F9
         HPEN hTagPen = CreatePen(PS_SOLID, 1, RGB(226, 232, 240));
         HGDIOBJ oB = SelectObject(memDC, hTagBr);
         HGDIOBJ oP = SelectObject(memDC, hTagPen);
-        RoundRect(memDC, rcTag.left, rcTag.top, rcTag.right, rcTag.bottom, 6, 6);
+        RoundRect(memDC, rcTag.left, rcTag.top, rcTag.right, rcTag.bottom, ScalePx(6), ScalePx(6));
         SelectObject(memDC, oB);
         SelectObject(memDC, oP);
         DeleteObject(hTagBr);
@@ -1109,16 +1305,16 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
         SetTextColor(memDC, RGB(100, 116, 139)); // Slate-500
         DrawTextW(memDC, L"控制中心", -1, &rcTag, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-        // 3. 导航栏底部分割线 (y=51)
+        // 3. 导航栏底部分割线
         HPEN hPenLine = CreatePen(PS_SOLID, 1, RGB(226, 232, 240));
         HGDIOBJ oldP = SelectObject(memDC, hPenLine);
-        MoveToEx(memDC, 0, 51, nullptr);
-        LineTo(memDC, w, 51);
+        MoveToEx(memDC, 0, navH - 1, nullptr);
+        LineTo(memDC, w, navH - 1);
         SelectObject(memDC, oldP);
         DeleteObject(hPenLine);
 
-        // 4. 下半部分浅灰背景 (52..bottom)
-        RECT rcBody = { 0, 52, w, h };
+        // 4. 下半部分浅灰背景 (navH..bottom)
+        RECT rcBody = { 0, navH, w, h };
         HBRUSH hBodyBr = CreateSolidBrush(RGB(245, 246, 248));
         FillRect(memDC, &rcBody, hBodyBr);
         DeleteObject(hBodyBr);
@@ -1127,7 +1323,7 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
         HPEN hBorderPen = CreatePen(PS_SOLID, 1, RGB(226, 232, 240));
         HGDIOBJ oBorderP = SelectObject(memDC, hBorderPen);
         HGDIOBJ oBorderB = SelectObject(memDC, GetStockObject(NULL_BRUSH));
-        RoundRect(memDC, 0, 0, w, h, 16, 16);
+        RoundRect(memDC, 0, 0, w, h, ScalePx(16), ScalePx(16));
         SelectObject(memDC, oBorderP);
         SelectObject(memDC, oBorderB);
         DeleteObject(hBorderPen);
@@ -1302,7 +1498,8 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
             return TRUE;
         } else if (id == ID_BTN_CHANGE_CAT || id == ID_BTN_ADD_CAT || id == ID_BTN_RENAME_CAT || 
                    id == ID_BTN_BROWSE_MEDIA || id == ID_BTN_CHECK_UPDATE || id == ID_BTN_OPEN_DATA_DIR ||
-                   id == ID_BTN_EXPORT_DATA || id == ID_BTN_IMPORT_MERGE) {
+                   id == ID_BTN_EXPORT_DATA || id == ID_BTN_IMPORT_MERGE ||
+                   id == ID_BTN_BROWSE_SYNC || id == ID_BTN_SYNC_NOW) {
             bool isDown = (dis->itemState & ODS_SELECTED) != 0;
             COLORREF bgCol = isDown ? RGB(241, 245, 249) : RGB(255, 255, 255);
             COLORREF borderCol = isDown ? RGB(148, 163, 184) : RGB(226, 232, 240);
@@ -1384,8 +1581,15 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
             SetDirty(true);
             UpdatePreview();
             return 0;
-        } else if (id == ID_SEG_BREAK_MODE || id == ID_TOGGLE_VIDEO_MUTED) {
+        } else if (id == ID_SEG_BREAK_MODE || id == ID_TOGGLE_VIDEO_MUTED ||
+                   id == ID_TOGGLE_AUTO_LOOP || id == ID_TOGGLE_MULTI_MONITOR) {
             SetDirty(true);
+            return 0;
+        } else if ((id == ID_COMBO_BREAK_MINUTES && code == CBN_SELCHANGE) ||
+                   ((id == ID_EDIT_HOTKEY_CLOCK || id == ID_EDIT_HOTKEY_PAUSE) && code == EN_CHANGE)) {
+            if (!m_isRefreshingSettings) {
+                SetDirty(true);
+            }
             return 0;
         } else if (id == ID_COMBO_FONT_SIZE && code == CBN_SELCHANGE) {
             int sel = static_cast<int>(SendMessage(m_hComboFontSize, CB_GETCURSEL, 0, 0));
@@ -1440,6 +1644,12 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
             return 0;
         } else if (id == ID_BTN_BROWSE_MEDIA) {
             OnBrowseMedia();
+            return 0;
+        } else if (id == ID_BTN_BROWSE_SYNC) {
+            OnBrowseSyncFolder();
+            return 0;
+        } else if (id == ID_BTN_SYNC_NOW) {
+            OnSyncNow();
             return 0;
         } else if (id == ID_BTN_SAVE_SETTINGS) {
             OnSaveSettings();

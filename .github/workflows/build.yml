@@ -113,12 +113,16 @@ jobs:
         cp scripts/install_linux.sh release_linux/scripts/install_linux.sh
         chmod +x release_linux/YanlvTimer release_linux/scripts/install_linux.sh
         tar -czf YanlvTimer-linux-x64.tar.gz -C release_linux .
+        (cd build-release && cpack -G DEB)
+        cp build-release/*.deb .
 
     - name: Upload Linux Artifact
       uses: actions/upload-artifact@v4
       with:
         name: YanlvTimer-linux-x64
-        path: YanlvTimer-linux-x64.tar.gz
+        path: |
+          YanlvTimer-linux-x64.tar.gz
+          YanlvTimer-*-linux-amd64.deb
 
   publish-release:
     needs: [build-windows, build-linux]
@@ -146,6 +150,7 @@ jobs:
         files: |
           dist/YanlvTimer-windows-x64.zip
           dist/YanlvTimer-linux-x64.tar.gz
+          dist/YanlvTimer-*-linux-amd64.deb
         draft: false
         prerelease: false
         generate_release_notes: true

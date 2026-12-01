@@ -2,6 +2,7 @@
 #include "src/ui/d2d_renderer.h"
 #include "src/ui/floating_clock.h"
 #include "src/core/timer_engine.h"
+#include "src/db/repository.h"
 #include "src/utils/platform_utils.h"
 #include <windowsx.h>
 #include <algorithm>
@@ -11,9 +12,19 @@ namespace yanlv {
 
 namespace {
 const wchar_t* const BREAK_WINDOW_CLASS = L"YanlvBreakFullscreenClass";
+const wchar_t* const BREAK_BLACKOUT_CLASS = L"YanlvBreakBlackoutClass";
 constexpr UINT WM_GRAPHNOTIFY = WM_APP + 201;
 constexpr UINT IDC_OVERLAY_SKIP = 6001;
 constexpr UINT IDC_OVERLAY_TIME = 6002;
+
+LRESULT CALLBACK BlackoutWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+    if (uMsg == WM_KEYDOWN && wParam == VK_ESCAPE) {
+        BreakFullscreen::Instance().CloseBreak();
+        FloatingClock::Instance().Show();
+        return 0;
+    }
+    return DefWindowProcW(hWnd, uMsg, wParam, lParam);
+}
 
 bool IsVideoFile(const std::wstring& path) {
     if (path.empty()) return false;
@@ -66,19 +77,8 @@ BreakFullscreen& BreakFullscreen::Instance() {
 BreakFullscreen::BreakFullscreen() = default;
 
 BreakFullscreen::~BreakFullscreen() {
+    CloseSecondaryBlackouts();
     ReleaseMediaResources();
-    if (m_hOverlayFont) {
-        DeleteObject(m_hOverlayFont);
-        m_hOverlayFont = nullptr;
-    }
-    if (m_hOverlayBtnFont) {
-        DeleteObject(m_hOverlayBtnFont);
-        m_hOverlayBtnFont = nullptr;
-    }
-    if (m_hOverlayBgBrush) {
-        DeleteObject(m_hOverlayBgBrush);
-        m_hOverlayBgBrush = nullptr;
-    }
     if (m_hWnd) {
         DestroyWindow(m_hWnd);
         m_hWnd = nullptr;
@@ -100,6 +100,13 @@ bool BreakFullscreen::ShowBreak(const std::wstring& mediaPath, bool videoMuted) 
 
     m_screenWidth = mi.rcMonitor.right - mi.rcMonitor.left;
     m_screenHeight = mi.rcMonitor.bottom - mi.rcMonitor.top;
+
+    AppConfig cfg;
+    Repository::Instance().LoadConfig(cfg);
+    CloseSecondaryBlackouts();
+    if (cfg.multiMonitorBreak) {
+        ShowSecondaryBlackouts(hMon);
+    }
 
     SetWindowPos(
         m_hWnd, HWND_TOPMOST,
@@ -134,22 +141,22 @@ bool BreakFullscreen::ShowBreak(const std::wstring& mediaPath, bool videoMuted) 
         D2DRenderer::Instance().GetD2DFactory()->CreateHwndRenderTarget(
             D2D1::RenderTargetProperties(),
             D2D1::HwndRenderTargetProperties(m_hWnd, size),
-            &m_renderTarget
+            m_renderTarget.GetAddressOf()
         );
 
         if (m_renderTarget) {
-            m_renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 1.0f), &m_brushBlack);
-            m_renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.08f, 0.08f, 0.12f, 0.65f), &m_brushPill);
-            m_renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.95f, 0.98f, 1.0f), &m_brushText);
-            m_renderTarget->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.15f), &m_brushSkipBtn);
-            m_renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.18f, 0.42f, 0.55f, 0.15f), &m_brushGlow);
+            m_renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 1.0f), m_brushBlack.GetAddressOf());
+            m_renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.08f, 0.08f, 0.12f, 0.65f), m_brushPill.GetAddressOf());
+            m_renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.95f, 0.98f, 1.0f), m_brushText.GetAddressOf());
+            m_renderTarget->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.15f), m_brushSkipBtn.GetAddressOf());
+            m_renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.18f, 0.42f, 0.55f, 0.15f), m_brushGlow.GetAddressOf());
 
-            m_textFormatTime = D2DRenderer::Instance().CreateTextFormat(
+            m_textFormatTime.Reset(D2DRenderer::Instance().CreateTextFormat(
                 L"Consolas", 16.0f, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER
-            );
-            m_textFormatBtn = D2DRenderer::Instance().CreateTextFormat(
+            ));
+            m_textFormatBtn.Reset(D2DRenderer::Instance().CreateTextFormat(
                 L"Microsoft YaHei", 12.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER
-            );
+            ));
         }
     }
 
@@ -177,24 +184,22 @@ bool BreakFullscreen::PlayVideoFile(const std::wstring& filePath, bool isMuted) 
     // 原生支持 mp4, wmv, avi, mkv, mov 等现代视频格式，无需系统预装任何第三方滤镜
     MFStartup(MF_VERSION);
 
-    IMFMediaEngineClassFactory* pFactory = nullptr;
+    win_utils::ComPtr<IMFMediaEngineClassFactory> pFactory;
     hr = CoCreateInstance(
         CLSID_MFMediaEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER,
-        IID_PPV_ARGS(&pFactory)
+        IID_PPV_ARGS(pFactory.GetAddressOf())
     );
 
     if (SUCCEEDED(hr) && pFactory) {
-        IMFAttributes* pAttr = nullptr;
-        hr = MFCreateAttributes(&pAttr, 2);
+        win_utils::ComPtr<IMFAttributes> pAttr;
+        hr = MFCreateAttributes(pAttr.GetAddressOf(), 2);
         if (SUCCEEDED(hr) && pAttr) {
             pAttr->SetUINT64(MF_MEDIA_ENGINE_PLAYBACK_HWND, reinterpret_cast<UINT64>(m_hWnd));
-            m_mediaNotify = new BreakMediaEngineNotify();
-            pAttr->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, m_mediaNotify);
+            m_mediaNotify.Reset(new BreakMediaEngineNotify());
+            pAttr->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, m_mediaNotify.Get());
 
-            hr = pFactory->CreateInstance(0, pAttr, &m_mediaEngine);
-            pAttr->Release();
+            hr = pFactory->CreateInstance(0, pAttr.Get(), m_mediaEngine.GetAddressOf());
         }
-        pFactory->Release();
 
         if (SUCCEEDED(hr) && m_mediaEngine) {
             m_mediaEngine->SetLoop(TRUE);
@@ -208,12 +213,11 @@ bool BreakFullscreen::PlayVideoFile(const std::wstring& filePath, bool isMuted) 
                 m_mediaEngine->Load();
 
                 // 更新视频渲染视口并自动 Letterbox 居中保持宽高比
-                IMFMediaEngineEx* pEngineEx = nullptr;
-                if (SUCCEEDED(m_mediaEngine->QueryInterface(IID_PPV_ARGS(&pEngineEx)))) {
+                win_utils::ComPtr<IMFMediaEngineEx> pEngineEx;
+                if (SUCCEEDED(m_mediaEngine->QueryInterface(IID_PPV_ARGS(pEngineEx.GetAddressOf())))) {
                     RECT rcDst{0, 0, m_screenWidth, m_screenHeight};
                     MFARGB borderClr{0, 0, 0, 255};
                     pEngineEx->UpdateVideoStream(nullptr, &rcDst, &borderClr);
-                    pEngineEx->Release();
                 }
 
                 m_mediaEngine->Play();
@@ -223,13 +227,9 @@ bool BreakFullscreen::PlayVideoFile(const std::wstring& filePath, bool isMuted) 
             } else {
                 if (m_mediaEngine) {
                     m_mediaEngine->Shutdown();
-                    m_mediaEngine->Release();
-                    m_mediaEngine = nullptr;
+                    m_mediaEngine.Reset();
                 }
-                if (m_mediaNotify) {
-                    m_mediaNotify->Release();
-                    m_mediaNotify = nullptr;
-                }
+                m_mediaNotify.Reset();
             }
         }
     }
@@ -238,22 +238,22 @@ bool BreakFullscreen::PlayVideoFile(const std::wstring& filePath, bool isMuted) 
     // 2. 如果 MediaEngine 不可用或失败，回退到 DirectShow 兼容模式
     hr = CoCreateInstance(
         CLSID_FilterGraph, nullptr, CLSCTX_INPROC_SERVER,
-        IID_IGraphBuilder, reinterpret_cast<void**>(&m_graphBuilder)
+        IID_IGraphBuilder, reinterpret_cast<void**>(m_graphBuilder.GetAddressOf())
     );
     if (FAILED(hr) || !m_graphBuilder) {
         return false;
     }
 
-    hr = m_graphBuilder->QueryInterface(IID_IMediaControl, reinterpret_cast<void**>(&m_mediaControl));
+    hr = m_graphBuilder->QueryInterface(IID_IMediaControl, reinterpret_cast<void**>(m_mediaControl.GetAddressOf()));
     if (FAILED(hr)) {
         ReleaseMediaResources();
         return false;
     }
 
-    m_graphBuilder->QueryInterface(IID_IVideoWindow, reinterpret_cast<void**>(&m_videoWindow));
-    m_graphBuilder->QueryInterface(IID_IBasicAudio, reinterpret_cast<void**>(&m_basicAudio));
-    m_graphBuilder->QueryInterface(IID_IMediaSeeking, reinterpret_cast<void**>(&m_mediaSeeking));
-    m_graphBuilder->QueryInterface(IID_IMediaEventEx, reinterpret_cast<void**>(&m_mediaEvent));
+    m_graphBuilder->QueryInterface(IID_IVideoWindow, reinterpret_cast<void**>(m_videoWindow.GetAddressOf()));
+    m_graphBuilder->QueryInterface(IID_IBasicAudio, reinterpret_cast<void**>(m_basicAudio.GetAddressOf()));
+    m_graphBuilder->QueryInterface(IID_IMediaSeeking, reinterpret_cast<void**>(m_mediaSeeking.GetAddressOf()));
+    m_graphBuilder->QueryInterface(IID_IMediaEventEx, reinterpret_cast<void**>(m_mediaEvent.GetAddressOf()));
 
     // 使用 DirectShow 自动构建解码滤镜链
     hr = m_graphBuilder->RenderFile(filePath.c_str(), nullptr);
@@ -269,10 +269,9 @@ bool BreakFullscreen::PlayVideoFile(const std::wstring& filePath, bool isMuted) 
 
         // 计算等比自适应居中尺寸
         long vidWidth = 0, vidHeight = 0;
-        IBasicVideo* pBasicVideo = nullptr;
-        if (SUCCEEDED(m_graphBuilder->QueryInterface(IID_IBasicVideo, reinterpret_cast<void**>(&pBasicVideo)))) {
+        win_utils::ComPtr<IBasicVideo> pBasicVideo;
+        if (SUCCEEDED(m_graphBuilder->QueryInterface(IID_IBasicVideo, reinterpret_cast<void**>(pBasicVideo.GetAddressOf())))) {
             pBasicVideo->GetVideoSize(&vidWidth, &vidHeight);
-            pBasicVideo->Release();
         }
 
         long vx = 0, vy = 0, vw = m_screenWidth, vh = m_screenHeight;
@@ -323,11 +322,11 @@ void BreakFullscreen::SetupVideoOverlay() {
     HINSTANCE hInstance = GetModuleHandle(nullptr);
 
     if (!m_hOverlayFont) {
-        m_hOverlayFont = CreateFontW(
+        m_hOverlayFont.reset(CreateFontW(
             -16, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
             CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Consolas"
-        );
+        ));
     }
 
     // 右上角倒计时药丸
@@ -344,7 +343,7 @@ void BreakFullscreen::SetupVideoOverlay() {
             m_hWnd, reinterpret_cast<HMENU>(IDC_OVERLAY_TIME), hInstance, nullptr
         );
         if (m_hOverlayFont) {
-            SendMessage(m_hStaticTimeOverlay, WM_SETFONT, reinterpret_cast<WPARAM>(m_hOverlayFont), TRUE);
+            SendMessage(m_hStaticTimeOverlay, WM_SETFONT, reinterpret_cast<WPARAM>(m_hOverlayFont.get()), TRUE);
         }
     } else {
         SetWindowPos(m_hStaticTimeOverlay, HWND_TOP, pillX, pillY, pillW, pillH, SWP_SHOWWINDOW);
@@ -365,14 +364,14 @@ void BreakFullscreen::SetupVideoOverlay() {
             m_hWnd, reinterpret_cast<HMENU>(IDC_OVERLAY_SKIP), hInstance, nullptr
         );
         if (!m_hOverlayBtnFont) {
-            m_hOverlayBtnFont = CreateFontW(
+            m_hOverlayBtnFont.reset(CreateFontW(
                 -14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                 CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei"
-            );
+            ));
         }
         if (m_hOverlayBtnFont) {
-            SendMessage(m_hBtnSkipOverlay, WM_SETFONT, reinterpret_cast<WPARAM>(m_hOverlayBtnFont), TRUE);
+            SendMessage(m_hBtnSkipOverlay, WM_SETFONT, reinterpret_cast<WPARAM>(m_hOverlayBtnFont.get()), TRUE);
         }
     } else {
         SetWindowPos(m_hBtnSkipOverlay, HWND_TOP, btnX, btnY, btnW, btnH, SWP_SHOWWINDOW);
@@ -387,35 +386,28 @@ bool BreakFullscreen::LoadImageFile(const std::wstring& filePath) {
     IWICImagingFactory* wic = D2DRenderer::Instance().GetWICFactory();
     if (!wic || !m_renderTarget) return false;
 
-    IWICBitmapDecoder* decoder = nullptr;
+    win_utils::ComPtr<IWICBitmapDecoder> decoder;
     HRESULT hr = wic->CreateDecoderFromFilename(
-        filePath.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &decoder
+        filePath.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()
     );
-    if (FAILED(hr)) return false;
+    if (FAILED(hr) || !decoder) return false;
 
-    IWICBitmapFrameDecode* frame = nullptr;
-    hr = decoder->GetFrame(0, &frame);
-    if (FAILED(hr)) {
-        decoder->Release();
-        return false;
-    }
+    win_utils::ComPtr<IWICBitmapFrameDecode> frame;
+    hr = decoder->GetFrame(0, frame.GetAddressOf());
+    if (FAILED(hr) || !frame) return false;
 
-    IWICFormatConverter* converter = nullptr;
-    hr = wic->CreateFormatConverter(&converter);
-    if (SUCCEEDED(hr)) {
+    win_utils::ComPtr<IWICFormatConverter> converter;
+    hr = wic->CreateFormatConverter(converter.GetAddressOf());
+    if (SUCCEEDED(hr) && converter) {
         hr = converter->Initialize(
-            frame, GUID_WICPixelFormat32bppPBGRA,
+            frame.Get(), GUID_WICPixelFormat32bppPBGRA,
             WICBitmapDitherTypeNone, nullptr, 0.0f, WICBitmapPaletteTypeMedianCut
         );
         if (SUCCEEDED(hr)) {
-            hr = m_renderTarget->CreateBitmapFromWicBitmap(converter, nullptr, &m_loadedBitmap);
+            hr = m_renderTarget->CreateBitmapFromWicBitmap(converter.Get(), nullptr, m_loadedBitmap.GetAddressOf());
         }
-        converter->Release();
     }
-
-    frame->Release();
-    decoder->Release();
-    return SUCCEEDED(hr) && m_loadedBitmap != nullptr;
+    return SUCCEEDED(hr) && static_cast<bool>(m_loadedBitmap);
 }
 
 void BreakFullscreen::ReleaseMediaResources() {
@@ -423,44 +415,28 @@ void BreakFullscreen::ReleaseMediaResources() {
     if (m_mediaEngine) {
         m_mediaEngine->Pause();
         m_mediaEngine->Shutdown();
-        m_mediaEngine->Release();
-        m_mediaEngine = nullptr;
+        m_mediaEngine.Reset();
     }
-    if (m_mediaNotify) {
-        m_mediaNotify->Release();
-        m_mediaNotify = nullptr;
-    }
+    m_mediaNotify.Reset();
 #endif
 
     if (m_mediaEvent) {
         m_mediaEvent->SetNotifyWindow(reinterpret_cast<OAHWND>(nullptr), 0, 0);
-        m_mediaEvent->Release();
-        m_mediaEvent = nullptr;
+        m_mediaEvent.Reset();
     }
     if (m_mediaControl) {
         m_mediaControl->Stop();
-        m_mediaControl->Release();
-        m_mediaControl = nullptr;
+        m_mediaControl.Reset();
     }
     if (m_videoWindow) {
         m_videoWindow->put_Visible(OAFALSE);
         m_videoWindow->put_Owner(reinterpret_cast<OAHWND>(nullptr));
         m_videoWindow->put_MessageDrain(reinterpret_cast<OAHWND>(nullptr));
-        m_videoWindow->Release();
-        m_videoWindow = nullptr;
+        m_videoWindow.Reset();
     }
-    if (m_basicAudio) {
-        m_basicAudio->Release();
-        m_basicAudio = nullptr;
-    }
-    if (m_mediaSeeking) {
-        m_mediaSeeking->Release();
-        m_mediaSeeking = nullptr;
-    }
-    if (m_graphBuilder) {
-        m_graphBuilder->Release();
-        m_graphBuilder = nullptr;
-    }
+    m_basicAudio.Reset();
+    m_mediaSeeking.Reset();
+    m_graphBuilder.Reset();
     m_isVideoPlaying = false;
 
     if (m_hBtnSkipOverlay) {
@@ -472,24 +448,69 @@ void BreakFullscreen::ReleaseMediaResources() {
         m_hStaticTimeOverlay = nullptr;
     }
 
-    if (m_loadedBitmap) {
-        m_loadedBitmap->Release();
-        m_loadedBitmap = nullptr;
+    m_loadedBitmap.Reset();
+    m_brushBlack.Reset();
+    m_brushPill.Reset();
+    m_brushText.Reset();
+    m_brushSkipBtn.Reset();
+    m_brushGlow.Reset();
+    m_textFormatTime.Reset();
+    m_textFormatBtn.Reset();
+    m_renderTarget.Reset();
+}
+
+void BreakFullscreen::ShowSecondaryBlackouts(HMONITOR primaryMonitor) {
+    CloseSecondaryBlackouts();
+    HINSTANCE hInstance = GetModuleHandle(nullptr);
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(WNDCLASSEXW);
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = BlackoutWndProc;
+    wc.hInstance = hInstance;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+    wc.lpszClassName = BREAK_BLACKOUT_CLASS;
+    RegisterClassExW(&wc);
+
+    struct EnumCtx {
+        HMONITOR primary;
+        HINSTANCE hInst;
+        std::vector<HWND>* windows;
+    } ctx{ primaryMonitor, hInstance, &m_blackoutWindows };
+
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR hMon, HDC, LPRECT lprcMon, LPARAM data) -> BOOL {
+        auto* c = reinterpret_cast<EnumCtx*>(data);
+        if (hMon == c->primary || !lprcMon) return TRUE;
+
+        int w = lprcMon->right - lprcMon->left;
+        int h = lprcMon->bottom - lprcMon->top;
+        HWND hBlack = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            BREAK_BLACKOUT_CLASS,
+            L"言律时钟 - 副屏休息遮罩",
+            WS_POPUP | WS_VISIBLE,
+            lprcMon->left, lprcMon->top, w, h,
+            nullptr, nullptr, c->hInst, nullptr
+        );
+        if (hBlack) {
+            c->windows->push_back(hBlack);
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+}
+
+void BreakFullscreen::CloseSecondaryBlackouts() {
+    for (HWND hw : m_blackoutWindows) {
+        if (hw && IsWindow(hw)) {
+            DestroyWindow(hw);
+        }
     }
-    if (m_brushBlack) { m_brushBlack->Release(); m_brushBlack = nullptr; }
-    if (m_brushPill) { m_brushPill->Release(); m_brushPill = nullptr; }
-    if (m_brushText) { m_brushText->Release(); m_brushText = nullptr; }
-    if (m_brushSkipBtn) { m_brushSkipBtn->Release(); m_brushSkipBtn = nullptr; }
-    if (m_brushGlow) { m_brushGlow->Release(); m_brushGlow = nullptr; }
-    if (m_textFormatTime) { m_textFormatTime->Release(); m_textFormatTime = nullptr; }
-    if (m_textFormatBtn) { m_textFormatBtn->Release(); m_textFormatBtn = nullptr; }
-    if (m_renderTarget) {
-        m_renderTarget->Release();
-        m_renderTarget = nullptr;
-    }
+    m_blackoutWindows.clear();
 }
 
 void BreakFullscreen::CloseBreak() {
+    CloseSecondaryBlackouts();
     if (m_hWnd && IsWindowVisible(m_hWnd)) {
         ShowWindow(m_hWnd, SW_HIDE);
     }
@@ -528,18 +549,18 @@ void BreakFullscreen::Render() {
         float dx = (static_cast<float>(m_screenWidth) - dw) / 2.0f;
         float dy = (static_cast<float>(m_screenHeight) - dh) / 2.0f;
 
-        m_renderTarget->DrawBitmap(m_loadedBitmap, D2D1::RectF(dx, dy, dx + dw, dy + dh));
+        m_renderTarget->DrawBitmap(m_loadedBitmap.Get(), D2D1::RectF(dx, dy, dx + dw, dy + dh));
     } else {
         // 无外置媒体时的默认宁静星空背景
         D2D1_RECT_F fullRect = D2D1::RectF(0, 0, static_cast<float>(m_screenWidth), static_cast<float>(m_screenHeight));
         m_brushPill->SetColor(D2D1::ColorF(0.06f, 0.08f, 0.12f, 1.0f));
-        m_renderTarget->FillRectangle(fullRect, m_brushPill);
+        m_renderTarget->FillRectangle(fullRect, m_brushPill.Get());
 
         // 柔和光晕
         if (m_brushGlow) {
             m_renderTarget->FillEllipse(
                 D2D1::Ellipse(D2D1::Point2F(m_screenWidth * 0.5f, m_screenHeight * 0.45f), 280.0f, 280.0f),
-                m_brushGlow
+                m_brushGlow.Get()
             );
         }
     }
@@ -553,14 +574,14 @@ void BreakFullscreen::Render() {
         D2D1::RectF(pillX, pillY, pillX + pillW, pillY + pillH), 17.0f, 17.0f
     );
     m_brushPill->SetColor(D2D1::ColorF(0.06f, 0.08f, 0.12f, 0.75f));
-    m_renderTarget->FillRoundedRectangle(pillRRect, m_brushPill);
+    m_renderTarget->FillRoundedRectangle(pillRRect, m_brushPill.Get());
 
     m_renderTarget->DrawText(
         m_countdownText.c_str(),
         static_cast<UINT32>(m_countdownText.size()),
-        m_textFormatTime,
+        m_textFormatTime.Get(),
         D2D1::RectF(pillX, pillY + 1.0f, pillX + pillW, pillY + pillH),
-        m_brushText
+        m_brushText.Get()
     );
 
     // 绘制底部“结束休息”按钮
@@ -568,15 +589,15 @@ void BreakFullscreen::Render() {
     m_brushSkipBtn->SetColor(
         m_isHoveringSkip ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.28f) : D2D1::ColorF(0.08f, 0.08f, 0.12f, 0.55f)
     );
-    m_renderTarget->FillRoundedRectangle(skipRRect, m_brushSkipBtn);
+    m_renderTarget->FillRoundedRectangle(skipRRect, m_brushSkipBtn.Get());
 
     std::wstring skipText = L"结束休息";
     m_renderTarget->DrawText(
         skipText.c_str(),
         static_cast<UINT32>(skipText.size()),
-        m_textFormatBtn,
+        m_textFormatBtn.Get(),
         m_skipBtnRect,
-        m_brushText
+        m_brushText.Get()
     );
 
     m_renderTarget->EndDraw();
@@ -662,9 +683,9 @@ LRESULT BreakFullscreen::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
             SetTextColor(hdc, RGB(245, 245, 250));
             SetBkColor(hdc, RGB(20, 24, 32));
             if (!m_hOverlayBgBrush) {
-                m_hOverlayBgBrush = CreateSolidBrush(RGB(20, 24, 32));
+                m_hOverlayBgBrush.reset(CreateSolidBrush(RGB(20, 24, 32)));
             }
-            return reinterpret_cast<INT_PTR>(m_hOverlayBgBrush);
+            return reinterpret_cast<INT_PTR>(m_hOverlayBgBrush.get());
         }
         break;
     }

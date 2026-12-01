@@ -19,12 +19,14 @@ public:
     virtual void CloseBreakView() = 0;
     virtual void RequestBreakPromptAsync() = 0;
     virtual void ShowClockAfterBreak(int64_t defaultDurationSeconds) = 0;
+    virtual void OnPomodoroAutoRestarted(int64_t /*categoryId*/, int64_t /*durationSeconds*/) {}
 };
 
 /// Shared cross-platform controller wiring TimerEngine, Repository, and IPlatformHost.
 class AppController {
 public:
     static std::wstring FormatTrayTooltip(TimerState state, int64_t remainingSeconds);
+    static int RecommendedTickIntervalMs(TimerState state, bool showRealTimeWhenIdle);
 
     void Initialize(IPlatformHost* host, const AppConfig& initialConfig);
     void Shutdown();

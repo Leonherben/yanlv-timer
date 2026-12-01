@@ -283,10 +283,10 @@ GtkWidget* ManagementWindowGtk::BuildSettingsPage() {
     gtk_grid_attach(GTK_GRID(gridClock), gtk_label_new("文字颜色："), 0, 3, 1, 1);
     gtk_grid_attach(GTK_GRID(gridClock), m_comboTextColor, 1, 3, 1, 1);
 
-    // 2. 休息设置卡片
+    // 2. 休息、连播、多屏遮罩与全局快捷键卡片
     GtkWidget* breakCard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_style_context_add_class(gtk_widget_get_style_context(breakCard), "yanlv-card");
-    GtkWidget* lblBreakTitle = gtk_label_new("☕ 休息设置 (5 分钟)");
+    GtkWidget* lblBreakTitle = gtk_label_new("☕ 休息、循环与全局热键");
     gtk_style_context_add_class(gtk_widget_get_style_context(lblBreakTitle), "yanlv-section");
     gtk_label_set_xalign(GTK_LABEL(lblBreakTitle), 0.0f);
     gtk_box_pack_start(GTK_BOX(breakCard), lblBreakTitle, FALSE, FALSE, 0);
@@ -302,6 +302,20 @@ GtkWidget* ManagementWindowGtk::BuildSettingsPage() {
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(m_comboBreakMode), "先提醒我");
     g_signal_connect(m_comboBreakMode, "changed", markDirty, this);
 
+    m_comboBreakMinutes = gtk_combo_box_text_new();
+    for (const char* lbl : {"3 分钟", "5 分钟", "10 分钟", "15 分钟", "20 分钟"}) {
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(m_comboBreakMinutes), lbl);
+    }
+    g_signal_connect(m_comboBreakMinutes, "changed", markDirty, this);
+
+    m_switchAutoLoop = gtk_switch_new();
+    gtk_widget_set_halign(m_switchAutoLoop, GTK_ALIGN_START);
+    g_signal_connect(m_switchAutoLoop, "notify::active", markDirtyNotify, this);
+
+    m_switchMultiMonitor = gtk_switch_new();
+    gtk_widget_set_halign(m_switchMultiMonitor, GTK_ALIGN_START);
+    g_signal_connect(m_switchMultiMonitor, "notify::active", markDirtyNotify, this);
+
     m_entryMediaPath = gtk_entry_new();
     gtk_editable_set_editable(GTK_EDITABLE(m_entryMediaPath), FALSE);
     gtk_widget_set_hexpand(m_entryMediaPath, TRUE);
@@ -314,18 +328,40 @@ GtkWidget* ManagementWindowGtk::BuildSettingsPage() {
     gtk_widget_set_halign(m_switchMuted, GTK_ALIGN_START);
     g_signal_connect(m_switchMuted, "notify::active", markDirtyNotify, this);
 
+    m_entryHotkeyClock = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(m_entryHotkeyClock), "例如 Ctrl+Alt+Y");
+    g_signal_connect(m_entryHotkeyClock, "changed", markDirty, this);
+
+    m_entryHotkeyPause = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(m_entryHotkeyPause), "例如 Ctrl+Alt+P");
+    g_signal_connect(m_entryHotkeyPause, "changed", markDirty, this);
+
     gtk_grid_attach(GTK_GRID(gridBreak), gtk_label_new("专注结束后："), 0, 0, 1, 1);
     gtk_grid_attach(GTK_GRID(gridBreak), m_comboBreakMode, 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(gridBreak), gtk_label_new("休息时长："), 2, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(gridBreak), m_comboBreakMinutes, 3, 0, 1, 1);
+
     gtk_grid_attach(GTK_GRID(gridBreak), gtk_label_new("休息背景："), 0, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(gridBreak), m_entryMediaPath, 1, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(gridBreak), btnBrowse, 2, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(gridBreak), m_entryMediaPath, 1, 1, 2, 1);
+    gtk_grid_attach(GTK_GRID(gridBreak), btnBrowse, 3, 1, 1, 1);
+
     gtk_grid_attach(GTK_GRID(gridBreak), gtk_label_new("静音播放："), 0, 2, 1, 1);
     gtk_grid_attach(GTK_GRID(gridBreak), m_switchMuted, 1, 2, 1, 1);
+    gtk_grid_attach(GTK_GRID(gridBreak), gtk_label_new("自动连播："), 2, 2, 1, 1);
+    gtk_grid_attach(GTK_GRID(gridBreak), m_switchAutoLoop, 3, 2, 1, 1);
 
-    // 3. 专注类别管理卡片
+    gtk_grid_attach(GTK_GRID(gridBreak), gtk_label_new("多屏遮罩："), 0, 3, 1, 1);
+    gtk_grid_attach(GTK_GRID(gridBreak), m_switchMultiMonitor, 1, 3, 1, 1);
+
+    gtk_grid_attach(GTK_GRID(gridBreak), gtk_label_new("显隐热键："), 0, 4, 1, 1);
+    gtk_grid_attach(GTK_GRID(gridBreak), m_entryHotkeyClock, 1, 4, 1, 1);
+    gtk_grid_attach(GTK_GRID(gridBreak), gtk_label_new("暂停热键："), 2, 4, 1, 1);
+    gtk_grid_attach(GTK_GRID(gridBreak), m_entryHotkeyPause, 3, 4, 1, 1);
+
+    // 3. 专注类别管理与跨机同步目录卡片
     GtkWidget* catCard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_style_context_add_class(gtk_widget_get_style_context(catCard), "yanlv-card");
-    GtkWidget* lblCatTitle = gtk_label_new("🏷 专注类别");
+    GtkWidget* lblCatTitle = gtk_label_new("🏷 专注类别与同步目录");
     gtk_style_context_add_class(gtk_widget_get_style_context(lblCatTitle), "yanlv-section");
     gtk_label_set_xalign(GTK_LABEL(lblCatTitle), 0.0f);
     gtk_box_pack_start(GTK_BOX(catCard), lblCatTitle, FALSE, FALSE, 0);
@@ -382,6 +418,26 @@ GtkWidget* ManagementWindowGtk::BuildSettingsPage() {
     gtk_box_pack_start(GTK_BOX(catControls), btnAddCat, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(catControls), m_btnRenameCat, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(catControls), m_btnDeleteCat, FALSE, FALSE, 0);
+
+    GtkWidget* syncBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_pack_start(GTK_BOX(catCard), syncBox, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(syncBox), gtk_label_new("跨机同步目录："), FALSE, FALSE, 0);
+    m_entrySyncFolder = gtk_entry_new();
+    gtk_editable_set_editable(GTK_EDITABLE(m_entrySyncFolder), FALSE);
+    gtk_widget_set_hexpand(m_entrySyncFolder, TRUE);
+    gtk_box_pack_start(GTK_BOX(syncBox), m_entrySyncFolder, TRUE, TRUE, 0);
+
+    GtkWidget* btnBrowseSync = gtk_button_new_with_label("选择");
+    g_signal_connect(btnBrowseSync, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        static_cast<ManagementWindowGtk*>(d)->OnBrowseSyncFolder();
+    }), this);
+    gtk_box_pack_start(GTK_BOX(syncBox), btnBrowseSync, FALSE, FALSE, 0);
+
+    GtkWidget* btnSyncNow = gtk_button_new_with_label("立即同步");
+    g_signal_connect(btnSyncNow, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        static_cast<ManagementWindowGtk*>(d)->OnSyncNow();
+    }), this);
+    gtk_box_pack_start(GTK_BOX(syncBox), btnSyncNow, FALSE, FALSE, 0);
 
     return scroll;
 }
@@ -494,6 +550,24 @@ void ManagementWindowGtk::RefreshSettings() {
     gtk_combo_box_set_active(GTK_COMBO_BOX(m_comboTextColor), colorSel);
 
     gtk_combo_box_set_active(GTK_COMBO_BOX(m_comboBreakMode), config.breakMode == BreakMode::Auto ? 0 : 1);
+
+    int breakMins = config.breakDurationSeconds / 60;
+    int breakIdx = 1;
+    if (breakMins <= 3) breakIdx = 0;
+    else if (breakMins <= 5) breakIdx = 1;
+    else if (breakMins <= 10) breakIdx = 2;
+    else if (breakMins <= 15) breakIdx = 3;
+    else breakIdx = 4;
+    gtk_combo_box_set_active(GTK_COMBO_BOX(m_comboBreakMinutes), breakIdx);
+
+    gtk_switch_set_active(GTK_SWITCH(m_switchAutoLoop), config.autoLoopPomodoro ? TRUE : FALSE);
+    gtk_switch_set_active(GTK_SWITCH(m_switchMultiMonitor), config.multiMonitorBreak ? TRUE : FALSE);
+    gtk_entry_set_text(GTK_ENTRY(m_entryHotkeyClock), config.hotkeyToggleClock.c_str());
+    gtk_entry_set_text(GTK_ENTRY(m_entryHotkeyPause), config.hotkeyTogglePause.c_str());
+
+    m_syncFolderPath = utils::WideToUtf8(config.syncFolderPath);
+    gtk_entry_set_text(GTK_ENTRY(m_entrySyncFolder),
+                       m_syncFolderPath.empty() ? "(未启用，仅本地保存)" : m_syncFolderPath.c_str());
 
     m_fullMediaPath = utils::WideToUtf8(config.customMediaPath);
     if (!m_fullMediaPath.empty()) {
@@ -786,6 +860,56 @@ void ManagementWindowGtk::OnBrowseMedia() {
     gtk_widget_destroy(dlg);
 }
 
+void ManagementWindowGtk::OnBrowseSyncFolder() {
+    GtkWidget* dlg = gtk_file_chooser_dialog_new(
+        "选择跨设备自动同步目录 (例如 Syncthing / Nextcloud 目录)",
+        GTK_WINDOW(m_window),
+        GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+        "取消", GTK_RESPONSE_CANCEL,
+        "选择", GTK_RESPONSE_ACCEPT,
+        nullptr
+    );
+
+    if (!m_syncFolderPath.empty()) {
+        gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(dlg), m_syncFolderPath.c_str());
+    }
+
+    if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+        gchar* folder = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
+        if (folder) {
+            m_syncFolderPath = folder;
+            g_free(folder);
+            gtk_entry_set_text(GTK_ENTRY(m_entrySyncFolder), m_syncFolderPath.c_str());
+            if (m_lblDirty) gtk_label_set_text(GTK_LABEL(m_lblDirty), "● 有未保存的修改");
+        }
+    }
+    gtk_widget_destroy(dlg);
+}
+
+void ManagementWindowGtk::OnSyncNow() {
+    if (m_syncFolderPath.empty()) {
+        ShowMessageBox(GTK_WINDOW(m_window), GTK_MESSAGE_INFO, GTK_BUTTONS_OK,
+                       "提示", "请先点击“选择”按钮设置跨机同步目录！");
+        return;
+    }
+
+    SyncSummary summary;
+    if (Repository::Instance().SyncWithFolder(utils::Utf8ToWide(m_syncFolderPath), summary)) {
+        RefreshAll();
+        std::ostringstream msg;
+        msg << "同步目录互相同步完成：\n\n"
+            << "• 新增专注分类：" << summary.categoriesAdded << " 个\n"
+            << "• 合并远程记录：" << summary.recordsAdded << " 条\n"
+            << "• 自动去重跳过：" << summary.recordsSkipped << " 条\n"
+            << "• 已导出本机最新快照";
+        ShowMessageBox(GTK_WINDOW(m_window), GTK_MESSAGE_INFO, GTK_BUTTONS_OK,
+                       "同步成功", msg.str());
+    } else {
+        ShowMessageBox(GTK_WINDOW(m_window), GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
+                       "同步失败", "无法访问同步目录，请检查目录是否存在且有读写权限。");
+    }
+}
+
 void ManagementWindowGtk::MarkDirty() {
     if (!m_isRefreshingSettings) {
         if (m_lblDirty) {
@@ -972,6 +1096,32 @@ gboolean ManagementWindowGtk::OnPreviewDraw(GtkWidget* widget, cairo_t* cr, gpoi
 }
 
 void ManagementWindowGtk::OnSaveSettings() {
+    std::string rawHkClock = gtk_entry_get_text(GTK_ENTRY(m_entryHotkeyClock));
+    std::string rawHkPause = gtk_entry_get_text(GTK_ENTRY(m_entryHotkeyPause));
+
+    utils::HotkeySpec clockSpec{};
+    utils::HotkeySpec pauseSpec{};
+    if (!utils::ParseHotkeySpec(rawHkClock, clockSpec) ||
+        !utils::ParseHotkeySpec(rawHkPause, pauseSpec)) {
+        ShowMessageBox(GTK_WINDOW(m_window), GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
+                       "热键格式无效",
+                       "请使用类似 Ctrl+Alt+Y、Ctrl+Shift+P 的组合（至少包含一个修饰键和一个字母或数字键）。");
+        return;
+    }
+
+    std::string fmtClock = utils::FormatHotkeySpec(clockSpec);
+    std::string fmtPause = utils::FormatHotkeySpec(pauseSpec);
+    if (fmtClock == fmtPause) {
+        ShowMessageBox(GTK_WINDOW(m_window), GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
+                       "热键冲突", "两个全局快捷键不能相同。");
+        return;
+    }
+
+    m_isRefreshingSettings = true;
+    gtk_entry_set_text(GTK_ENTRY(m_entryHotkeyClock), fmtClock.c_str());
+    gtk_entry_set_text(GTK_ENTRY(m_entryHotkeyPause), fmtPause.c_str());
+    m_isRefreshingSettings = false;
+
     AppConfig config;
     Repository::Instance().LoadConfig(config);
 
@@ -989,6 +1139,17 @@ void ManagementWindowGtk::OnSaveSettings() {
     config.alwaysOnTop = FloatingClockGtk::Instance().IsAlwaysOnTop();
     config.breakMode = (gtk_combo_box_get_active(GTK_COMBO_BOX(m_comboBreakMode)) == 0)
                        ? BreakMode::Auto : BreakMode::Remind;
+
+    const int breakSecs[] = {180, 300, 600, 900, 1200};
+    int breakIdx = gtk_combo_box_get_active(GTK_COMBO_BOX(m_comboBreakMinutes));
+    if (breakIdx >= 0 && breakIdx < 5) config.breakDurationSeconds = breakSecs[breakIdx];
+
+    config.autoLoopPomodoro = (gtk_switch_get_active(GTK_SWITCH(m_switchAutoLoop)) == TRUE);
+    config.multiMonitorBreak = (gtk_switch_get_active(GTK_SWITCH(m_switchMultiMonitor)) == TRUE);
+    config.hotkeyToggleClock = fmtClock;
+    config.hotkeyTogglePause = fmtPause;
+    config.syncFolderPath = utils::Utf8ToWide(m_syncFolderPath);
+
     config.customMediaPath = utils::Utf8ToWide(m_fullMediaPath);
     config.videoMuted = (gtk_switch_get_active(GTK_SWITCH(m_switchMuted)) == TRUE);
 
@@ -999,6 +1160,9 @@ void ManagementWindowGtk::OnSaveSettings() {
 
     Repository::Instance().SaveConfig(config);
     FloatingClockGtk::Instance().ApplyConfig(config);
+    if (m_onConfigSaved) {
+        m_onConfigSaved(config);
+    }
     if (m_lblDirty) gtk_label_set_text(GTK_LABEL(m_lblDirty), "✓ 设置已保存");
 }
 

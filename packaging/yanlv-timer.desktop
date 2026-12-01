@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=言律时钟
+Name[en]=Yanlv Timer
+Comment=极简轻量的桌面学习专注与护眼休息悬浮时钟
+Exec=YanlvTimer
+Icon=yanlv-timer
+Terminal=false
+Categories=Utility;Education;
+StartupNotify=false

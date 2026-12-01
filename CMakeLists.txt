@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(YanlvTimer VERSION 1.2.0 LANGUAGES C CXX)
+project(YanlvTimer VERSION 1.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -139,6 +139,23 @@ else()
 
         install(TARGETS YanlvTimer DESTINATION bin)
         install(DIRECTORY assets DESTINATION share/yanlv-timer)
+        install(FILES assets/app_icon.png
+                DESTINATION share/icons/hicolor/256x256/apps
+                RENAME yanlv-timer.png)
+        install(FILES packaging/yanlv-timer.desktop
+                DESTINATION share/applications)
+
+        set(CPACK_PACKAGE_NAME "yanlv-timer")
+        set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+        set(CPACK_PACKAGE_VENDOR "Leonherben")
+        set(CPACK_PACKAGE_CONTACT "Leonherben <https://github.com/Leonherben/yanlv-timer>")
+        set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Lightweight cross-platform desktop study focus & break timer")
+        set(CPACK_GENERATOR "DEB;TGZ")
+        set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "amd64")
+        set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
+        set(CPACK_DEBIAN_PACKAGE_DEPENDS "libgtk-3-0, libayatana-appindicator3-1, libmpv2 | libmpv1, libcurl4, libx11-6")
+        set(CPACK_DEBIAN_FILE_NAME "YanlvTimer-${PROJECT_VERSION}-linux-amd64.deb")
+        include(CPack)
     endif()
 endif()
 

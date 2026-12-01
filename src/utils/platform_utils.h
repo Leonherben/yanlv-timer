@@ -8,6 +8,8 @@
 #include <limits.h>
 #endif
 
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <ctime>
 #include <string>
@@ -171,6 +173,98 @@ inline std::wstring ResolveExeRelativePath(const std::wstring& relativePath) {
 #else
     return GetExecutableDir() + L"/" + relativePath;
 #endif
+}
+
+struct HotkeySpec {
+    bool ctrl = false;
+    bool alt = false;
+    bool shift = false;
+    bool super = false;
+    char key = 0; // Uppercase 'A'..'Z' or '0'..'9'
+};
+
+/// Parse strings like "Ctrl+Alt+Y" or "Ctrl+Shift+P". Requires at least one modifier and an alphanumeric key.
+inline bool ParseHotkeySpec(const std::string& text, HotkeySpec& outSpec) {
+    HotkeySpec parsed{};
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t plus = text.find('+', start);
+        std::string token = (plus == std::string::npos) ? text.substr(start) : text.substr(start, plus - start);
+        size_t f = token.find_first_not_of(" \t\r\n");
+        size_t l = token.find_last_not_of(" \t\r\n");
+        if (f == std::string::npos) {
+            return false;
+        }
+        token = token.substr(f, l - f + 1);
+        std::string upper;
+        upper.reserve(token.size());
+        for (unsigned char ch : token) {
+            upper.push_back(static_cast<char>(std::toupper(ch)));
+        }
+
+        if (upper == "CTRL" || upper == "CONTROL") {
+            parsed.ctrl = true;
+        } else if (upper == "ALT") {
+            parsed.alt = true;
+        } else if (upper == "SHIFT") {
+            parsed.shift = true;
+        } else if (upper == "WIN" || upper == "SUPER" || upper == "META") {
+            parsed.super = true;
+        } else if (upper.size() == 1 &&
+                   ((upper[0] >= 'A' && upper[0] <= 'Z') || (upper[0] >= '0' && upper[0] <= '9')) &&
+                   parsed.key == 0) {
+            parsed.key = upper[0];
+        } else {
+            return false;
+        }
+
+        if (plus == std::string::npos) break;
+        start = plus + 1;
+    }
+
+    if (parsed.key == 0 || (!parsed.ctrl && !parsed.alt && !parsed.shift && !parsed.super)) {
+        return false;
+    }
+    outSpec = parsed;
+    return true;
+}
+
+inline std::string FormatHotkeySpec(const HotkeySpec& spec) {
+    if (spec.key == 0) return {};
+    std::string out;
+    if (spec.ctrl) out += "Ctrl+";
+    if (spec.alt) out += "Alt+";
+    if (spec.shift) out += "Shift+";
+    if (spec.super) out += "Super+";
+    out.push_back(spec.key);
+    return out;
+}
+
+/// Sanitized machine name suffix for multi-device sync filenames.
+inline std::string GetMachineHostTag() {
+    std::string raw;
+#ifdef _WIN32
+    char buf[128] = {0};
+    DWORD len = sizeof(buf);
+    if (GetComputerNameA(buf, &len) && len > 0) {
+        raw.assign(buf, len);
+    }
+#else
+    char buf[128] = {0};
+    if (gethostname(buf, sizeof(buf) - 1) == 0) {
+        buf[sizeof(buf) - 1] = '\0';
+        raw = buf;
+    }
+#endif
+    std::string sanitized;
+    for (unsigned char ch : raw) {
+        if (std::isalnum(ch) || ch == '-' || ch == '_') {
+            sanitized.push_back(static_cast<char>(std::tolower(ch)));
+        }
+    }
+    if (sanitized.empty()) return "local";
+    if (sanitized.size() > 32) sanitized.resize(32);
+    return sanitized;
 }
 
 } // namespace utils

@@ -8,28 +8,28 @@
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-blue" alt="Platform">
   <img src="https://img.shields.io/badge/Language-C%2B%2B17-00599C" alt="Language">
   <img src="https://img.shields.io/badge/License-MIT-green" alt="License">
-  <img src="https://img.shields.io/badge/Version-v1.2.0-indigo" alt="Version">
+  <img src="https://img.shields.io/badge/Version-v1.3.0-indigo" alt="Version">
 </p>
 
 ---
 
 ## 📖 Introduction
 
-**Yanlv-timer (言律时钟)** is a lightweight desktop study clock for **Windows** and **Linux**, crafted for deep focus and healthy eye-break habits. Engineered in modern C++17 for minimal resource consumption, rock-solid monotonic time tracking, cross-machine record synchronization, and restorative 5-minute full-screen break experiences.
+**Yanlv-timer (言律时钟)** is a lightweight desktop study clock for **Windows** and **Linux**, crafted for deep focus and healthy eye-break habits. Engineered in modern C++17 with Win32 Direct2D (Per-Monitor DPI v2 & RAII wrappers) on Windows and GTK3 + Cairo + Ayatana AppIndicator + libmpv + X11/Wayland Portal on Linux, featuring smart idle timer backoff, cross-machine folder auto-sync, and multi-monitor restorative breaks.
 
 ## ✨ Highlights
 
-- 🕒 **Minimal Floating Countdown**: Smooth Direct2D (Windows) / GTK3 + Cairo (Linux) rendering. Freely draggable, double-click to start, click to pause/resume, and hide/restore at will.
-- ⌨️ **Global Hotkeys**:
-  - `Ctrl + Alt + Y`: Show or hide the floating clock from anywhere.
-  - `Ctrl + Alt + P`: Pause or resume the active focus session.
-- 📊 **Analytics & Cross-Machine Sync**:
+- 🕒 **Minimal Floating Countdown**: Smooth Direct2D (Windows) / GTK3 + Cairo (Linux) rendering with smart idle polling backoff. Freely draggable, double-click to start, click to pause/resume, and hide/restore at will.
+- ⌨️ **Configurable Global Hotkeys (X11 & Wayland Portal)**:
+  - Defaults to `Ctrl + Alt + Y` (toggle floating clock) and `Ctrl + Alt + P` (pause/resume), customizable directly in Settings.
+  - Supports Windows `RegisterHotKey`, Linux X11 `XGrabKey`, and Wayland `org.freedesktop.portal.GlobalShortcuts`.
+- 📊 **Analytics, Folder Auto-Sync & Crash Recovery**:
   - 7-Day Focus Trend bar chart alongside overall & per-category statistics.
-  - Export records/categories to `.json`, and import/merge `.json` or `.db`/`.sqlite` backups across Windows and Linux machines with automatic tuple deduplication.
+  - Export/merge `.json` or `.db`/`.sqlite` manually, or configure a **Sync Folder** (e.g. Syncthing/OneDrive) to auto-merge per-host snapshots on startup & exit.
   - 15-second heartbeat crash-recovery: automatically recovers unclosed sessions upon relaunch.
-- 🌿 **5-Minute Full-Screen Eye Break & Desktop Notifications**:
-  - Auto-break or prompt-before-break modes with native desktop notifications (`Shell_NotifyIcon` / `GNotification`).
-  - Displays soothing default backgrounds or imported local images/videos (Media Foundation on Windows, `libmpv` on Linux).
+- 🌿 **Configurable Eye Break, Pomodoro Loop & Multi-Monitor Blackout**:
+  - Configurable break duration (3–20 min), optional **Pomodoro Auto-Loop**, and **Multi-Monitor Blackout** overlays alongside native notifications (`NIF_INFO` / `GNotification`).
+  - Displays default wallpaper or custom local images/videos (Media Foundation on Windows, `libmpv` on Linux).
 - 🏷️ **Category Management**: Organize study sessions with instant category reassignment and safe deletion (transfers history to "Uncategorized").
 
 ---

@@ -5,6 +5,7 @@
 #include <commctrl.h>
 #include "src/core/timer_types.h"
 #include "src/utils/win_raii.h"
+#include <functional>
 #include <vector>
 #include <string>
 
@@ -20,6 +21,8 @@ public:
     bool IsVisible() const;
 
     void RefreshAll();
+    void SetOnConfigSaved(std::function<void(const AppConfig&)> cb) { m_onConfigSaved = std::move(cb); }
+    int ScalePx(int px) const { return (m_dpi <= 96) ? px : MulDiv(px, m_dpi, 96); }
     HBRUSH GetMediaPathBrush() const { return m_hBrushMediaPath.get(); }
     HFONT GetFont() const { return m_hFont.get(); }
     HFONT GetFontBold() const { return m_hFontBold.get(); }
@@ -69,6 +72,8 @@ private:
     void OnRenameCategory();
     void OnDeleteCategory();
     void OnBrowseMedia();
+    void OnBrowseSyncFolder();
+    void OnSyncNow();
     void OnSaveSettings();
 
     void UpdatePreview();
@@ -127,21 +132,33 @@ private:
     HWND m_hComboTextColor = nullptr;
     HWND m_hClockPreviewWnd = nullptr;
 
-    // 设置页控件：2. 休息设置
+    // 设置页控件：2. 休息设置与全局快捷键
     HWND m_hSegBreakMode = nullptr;
+    HWND m_hComboBreakMinutes = nullptr;
+    HWND m_hToggleAutoLoop = nullptr;
+    HWND m_hToggleMultiMonitor = nullptr;
+    HWND m_hEditHotkeyClock = nullptr;
+    HWND m_hEditHotkeyPause = nullptr;
     HWND m_hEditMediaPath = nullptr;
     HWND m_hBtnBrowseMedia = nullptr;
     HWND m_hToggleVideoMuted = nullptr;
     HWND m_hTooltipMedia = nullptr;
     std::wstring m_fullMediaPath;
 
-    // 设置页控件：3. 专注类别
+    // 设置页控件：3. 专注类别与跨机同步目录
     HWND m_hListCategories = nullptr;
     HWND m_hEditNewCat = nullptr;
     HWND m_hBtnAddCat = nullptr;
     HWND m_hBtnRenameCat = nullptr;
     HWND m_hBtnDeleteCat = nullptr;
+    HWND m_hEditSyncFolder = nullptr;
+    HWND m_hBtnBrowseSync = nullptr;
+    HWND m_hBtnSyncNow = nullptr;
+    std::wstring m_syncFolderPath;
 
+    int m_dpi = 96;
+    bool m_isRefreshingSettings = false;
+    std::function<void(const AppConfig&)> m_onConfigSaved;
     std::vector<Category> m_cachedCategories;
     std::vector<StudyRecord> m_cachedRecords;
     std::vector<DailyStatistics> m_cachedDailyStats;

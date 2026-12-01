@@ -8,6 +8,7 @@
 #include "src/db/sqlite3.h"
 #include "src/core/timer_engine.h"
 #include "src/utils/updater.h"
+#include "src/utils/platform_utils.h"
 
 #define TEST_ASSERT(cond, msg) \
     do { \
@@ -384,14 +385,33 @@ bool TestUpdaterLogic() {
     // 3. 验证与 GitHub Releases API 的在线网络检测
     auto liveInfo = yanlv::Updater::CheckForUpdatesSync();
     if (liveInfo.errorMessage.empty()) {
-        std::wcout << L"  -> [在线检测] GitHub 接口联通正常，最新版本: " << liveInfo.latestVersion 
-                   << L", 标题: " << liveInfo.releaseTitle << std::endl;
+        std::cout << "  -> [在线检测] GitHub 接口联通正常，最新版本: "
+                  << yanlv::utils::WideToUtf8(liveInfo.latestVersion)
+                  << ", 标题: " << yanlv::utils::WideToUtf8(liveInfo.releaseTitle) << std::endl;
         TEST_ASSERT(!liveInfo.latestVersion.empty(), "Latest version string should not be empty");
     } else {
-        std::wcout << L"  -> [提示] 网络离线或限流: " << liveInfo.errorMessage << std::endl;
+        std::cout << "  -> [提示] " << yanlv::utils::WideToUtf8(liveInfo.errorMessage) << std::endl;
     }
 
     std::cout << "[PASS] Updater Version Comparison and JSON Parsing passed!" << std::endl;
+    return true;
+}
+
+bool TestPlatformUtils() {
+    std::cout << "[RUN] Testing Cross-Platform UTF-8 & Color Utilities..." << std::endl;
+    std::wstring orig = L"言律时钟 - 算法刷题 ⏱";
+    std::string utf8 = yanlv::utils::WideToUtf8(orig);
+    std::wstring back = yanlv::utils::Utf8ToWide(utf8);
+    TEST_ASSERT(back == orig, "UTF-8 <-> Wide roundtrip mismatch");
+
+    unsigned int r = 0, g = 0, b = 0;
+    yanlv::utils::ParseHexRgb("#39C5BB", r, g, b);
+    TEST_ASSERT(r == 0x39 && g == 0xC5 && b == 0xBB, "ParseHexRgb mismatch");
+
+    yanlv::utils::ParseHexRgb("invalid", r, g, b);
+    TEST_ASSERT(r == 15 && g == 23 && b == 42, "ParseHexRgb fallback mismatch");
+
+    std::cout << "[PASS] Cross-Platform UTF-8 & Color Utilities passed!" << std::endl;
     return true;
 }
 
@@ -400,6 +420,7 @@ int main() {
     std::cout << "   言律时钟 (Yanlv-timer) 本地核心测试   " << std::endl;
     std::cout << "========================================" << std::endl;
 
+    if (!TestPlatformUtils()) return 1;
     if (!TestDatabaseAndCategories()) return 1;
     if (!TestRecordsAndStatistics()) return 1;
     if (!TestHeartbeatAndCrashRecovery()) return 1;
@@ -408,7 +429,7 @@ int main() {
     if (!TestUpdaterLogic()) return 1;
 
     std::cout << "========================================" << std::endl;
-    std::cout << "   ALL TESTS PASSED SUCCESSFULLY! (6/6) " << std::endl;
+    std::cout << "   ALL TESTS PASSED SUCCESSFULLY! (7/7) " << std::endl;
     std::cout << "========================================" << std::endl;
     return 0;
 }

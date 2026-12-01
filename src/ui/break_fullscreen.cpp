@@ -2,7 +2,7 @@
 #include "src/ui/d2d_renderer.h"
 #include "src/ui/floating_clock.h"
 #include "src/core/timer_engine.h"
-#include "src/utils/win_utils.h"
+#include "src/utils/platform_utils.h"
 #include <windowsx.h>
 #include <algorithm>
 #include <cwchar>

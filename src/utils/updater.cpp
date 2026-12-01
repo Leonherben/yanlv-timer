@@ -1,8 +1,13 @@
 #include "src/utils/updater.h"
-#include "src/utils/win_utils.h"
+#include "src/utils/platform_utils.h"
+#include "src/utils/raii.h"
+#ifdef _WIN32
 #include <winhttp.h>
 #include <shlobj.h>
 #include <shellapi.h>
+#elif defined(YANLV_HAS_CURL)
+#include <curl/curl.h>
+#endif
 #include <atomic>
 #include <cctype>
 #include <thread>
@@ -21,9 +26,50 @@
 namespace yanlv {
 
 namespace {
+#ifdef _WIN32
 const wchar_t* const GITHUB_REPO_HOST_W = L"api.github.com";
 const wchar_t* const GITHUB_RELEASES_API_PATH = L"/repos/Leonherben/yanlv-timer/releases/latest";
 std::atomic<bool> g_updateCheckRunning{false};
+#elif defined(YANLV_HAS_CURL)
+struct CurlDeleter {
+    void operator()(CURL* c) const noexcept { if (c) curl_easy_cleanup(c); }
+};
+struct CurlSlistDeleter {
+    void operator()(struct curl_slist* s) const noexcept { if (s) curl_slist_free_all(s); }
+};
+using CurlPtr = utils::UniqueHandle<CURL*, CurlDeleter>;
+using CurlSlistPtr = utils::UniqueHandle<struct curl_slist*, CurlSlistDeleter>;
+
+size_t CurlWriteCallback(void* contents, size_t size, size_t nmemb, void* userp) {
+    size_t total = size * nmemb;
+    static_cast<std::string*>(userp)->append(static_cast<const char*>(contents), total);
+    return total;
+}
+#endif
+
+void PopulateUpdateInfoFromJson(const std::string& responseBody, UpdateInfo& info) {
+    std::string tagStr = Updater::ExtractJsonString(responseBody, "tag_name");
+    std::string nameStr = Updater::ExtractJsonString(responseBody, "name");
+    std::string urlStr = Updater::ExtractJsonString(responseBody, "html_url");
+    std::string bodyStr = Updater::ExtractJsonString(responseBody, "body");
+    std::string dlStr = Updater::ExtractJsonString(responseBody, "browser_download_url");
+
+    if (tagStr.empty()) {
+        info.errorMessage = L"解析版本数据失败。";
+        return;
+    }
+
+    info.latestVersion = utils::Utf8ToWide(tagStr);
+    info.releaseTitle = utils::Utf8ToWide(nameStr.empty() ? tagStr : nameStr);
+    info.releaseNotes = utils::Utf8ToWide(bodyStr);
+    info.releaseUrl = utils::Utf8ToWide(urlStr.empty() ? "https://github.com/Leonherben/yanlv-timer/releases" : urlStr);
+    info.downloadUrl = utils::Utf8ToWide(dlStr);
+
+    std::string curVerUtf8 = YANLV_APP_VERSION;
+    bool hasNew = false;
+    Updater::CompareVersions(curVerUtf8, tagStr, hasNew);
+    info.hasUpdate = hasNew;
+}
 } // namespace
 
 const wchar_t* Updater::GetCurrentVersion() {
@@ -134,6 +180,7 @@ UpdateInfo Updater::CheckForUpdatesSync() {
     UpdateInfo info;
     info.currentVersion = GetCurrentVersion();
 
+#ifdef _WIN32
     HINTERNET hSession = WinHttpOpen(
         L"YanlvTimer-Updater/1.0",
         WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
@@ -228,31 +275,49 @@ UpdateInfo Updater::CheckForUpdatesSync() {
     WinHttpCloseHandle(hConnect);
     WinHttpCloseHandle(hSession);
 
-    std::string tagStr = ExtractJsonString(responseBody, "tag_name");
-    std::string nameStr = ExtractJsonString(responseBody, "name");
-    std::string urlStr = ExtractJsonString(responseBody, "html_url");
-    std::string bodyStr = ExtractJsonString(responseBody, "body");
-    std::string dlStr = ExtractJsonString(responseBody, "browser_download_url");
-
-    if (tagStr.empty()) {
-        info.errorMessage = L"解析版本数据失败。";
+    PopulateUpdateInfoFromJson(responseBody, info);
+    return info;
+#elif defined(YANLV_HAS_CURL)
+    CurlPtr curl(curl_easy_init());
+    if (!curl) {
+        info.errorMessage = L"无法初始化 libcurl 网络组件。";
         return info;
     }
 
-    info.latestVersion = utils::Utf8ToWide(tagStr);
-    info.releaseTitle = utils::Utf8ToWide(nameStr.empty() ? tagStr : nameStr);
-    info.releaseNotes = utils::Utf8ToWide(bodyStr);
-    info.releaseUrl = utils::Utf8ToWide(urlStr.empty() ? "https://github.com/Leonherben/yanlv-timer/releases" : urlStr);
-    info.downloadUrl = utils::Utf8ToWide(dlStr);
+    std::string responseBody;
+    CurlSlistPtr headers(curl_slist_append(nullptr, "Accept: application/vnd.github+json"));
+    headers.reset(curl_slist_append(headers.release(), "User-Agent: YanlvTimer-Updater/1.0"));
 
-    std::string curVerUtf8 = YANLV_APP_VERSION;
-    bool hasNew = false;
-    CompareVersions(curVerUtf8, tagStr, hasNew);
-    info.hasUpdate = hasNew;
+    curl_easy_setopt(curl.get(), CURLOPT_URL, "https://api.github.com/repos/Leonherben/yanlv-timer/releases/latest");
+    curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());
+    curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 5L);
+    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 8L);
+    curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, CurlWriteCallback);
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &responseBody);
 
+    CURLcode res = curl_easy_perform(curl.get());
+    long statusCode = 0;
+    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &statusCode);
+
+    if (res != CURLE_OK) {
+        info.errorMessage = L"网络请求超时或连接失败。";
+        return info;
+    }
+    if (statusCode != 200) {
+        info.errorMessage = L"服务器响应状态异常 (HTTP " + std::to_wstring(statusCode) + L")";
+        return info;
+    }
+
+    PopulateUpdateInfoFromJson(responseBody, info);
     return info;
+#else
+    info.errorMessage = L"当前平台暂未接入在线检查更新。";
+    return info;
+#endif
 }
 
+#ifdef _WIN32
 void Updater::CheckForUpdatesAsync(HWND parentHwnd, bool silentIfLatest) {
     (void)parentHwnd;
     if (g_updateCheckRunning.exchange(true)) {
@@ -333,5 +398,6 @@ void Updater::OpenDataDirectory(HWND /*parentHwnd*/) {
         ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 }
+#endif
 
 } // namespace yanlv

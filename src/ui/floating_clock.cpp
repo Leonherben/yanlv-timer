@@ -4,7 +4,7 @@
 #include "src/core/timer_engine.h"
 #include "src/db/repository.h"
 #include "src/utils/updater.h"
-#include "src/utils/win_utils.h"
+#include "src/utils/platform_utils.h"
 #include <windowsx.h>
 #include <cwchar>
 #include <algorithm>

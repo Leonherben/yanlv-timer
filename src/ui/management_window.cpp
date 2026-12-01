@@ -2,7 +2,7 @@
 #include "src/ui/floating_clock.h"
 #include "src/db/repository.h"
 #include "src/utils/updater.h"
-#include "src/utils/win_utils.h"
+#include "src/utils/platform_utils.h"
 #include "src/app/resource.h"
 #include <commctrl.h>
 #include <commdlg.h>

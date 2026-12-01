@@ -1,4 +1,5 @@
 #include "src/ui/management_window.h"
+#include "src/ui/management_internal.h"
 #include "src/ui/floating_clock.h"
 #include "src/db/repository.h"
 #include "src/utils/updater.h"
@@ -22,581 +23,7 @@
 
 namespace yanlv {
 
-namespace {
-const wchar_t* const MANAGEMENT_WINDOW_CLASS = L"YanlvManagementWindowClass";
-const wchar_t* const TAB_PANEL_CLASS = L"YanlvTabPanelClass";
-const wchar_t* const CLOCK_PREVIEW_CLASS = L"YanlvClockPreviewClass";
-const wchar_t* const SEGMENTED_CONTROL_CLASS = L"YanlvSegmentedControlClass";
-const wchar_t* const SLIDER_CONTROL_CLASS = L"YanlvSliderClass";
-const wchar_t* const TOGGLE_SWITCH_CLASS = L"YanlvToggleSwitchClass";
-
-enum ControlId {
-    ID_TAB_STATS = 3001,
-    ID_TAB_RECORDS,
-    ID_TAB_SETTINGS,
-    ID_COMBO_FILTER,
-    ID_LIST_RECORDS,
-    ID_BTN_CHANGE_CAT,
-    ID_BTN_DELETE_RECORD,
-    ID_LIST_CATEGORIES,
-    ID_EDIT_NEW_CAT,
-    ID_BTN_ADD_CAT,
-    ID_BTN_RENAME_CAT,
-    ID_BTN_DELETE_CAT,
-    ID_SEG_IDLE_MODE,
-    ID_SLIDER_OPACITY,
-    ID_COMBO_FONT_SIZE,
-    ID_COMBO_TEXT_COLOR,
-    ID_SEG_BREAK_MODE,
-    ID_EDIT_MEDIA_PATH,
-    ID_BTN_BROWSE_MEDIA,
-    ID_TOGGLE_VIDEO_MUTED,
-    ID_BTN_SAVE_SETTINGS,
-    ID_BTN_CHECK_UPDATE,
-    ID_BTN_OPEN_DATA_DIR,
-    ID_CLOCK_PREVIEW,
-    ID_BTN_WIN_MIN,
-    ID_BTN_WIN_CLOSE
-};
-
-LRESULT CALLBACK SegmentedControlProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
-    switch (uMsg) {
-    case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hWnd, &ps);
-        RECT rc;
-        GetClientRect(hWnd, &rc);
-
-        HDC memDC = CreateCompatibleDC(hdc);
-        HBITMAP hBmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
-        HGDIOBJ oldBmp = SelectObject(memDC, hBmp);
-
-        // 卡片纯白底底衬
-        HBRUSH hCardWhite = reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
-        FillRect(memDC, &rc, hCardWhite);
-
-        // 分段控件浅灰胶囊背景 #F1F5F9
-        HBRUSH hBg = CreateSolidBrush(RGB(241, 245, 249));
-        HPEN hPenBg = CreatePen(PS_SOLID, 1, RGB(241, 245, 249));
-        HGDIOBJ oldBr = SelectObject(memDC, hBg);
-        HGDIOBJ oldPen = SelectObject(memDC, hPenBg);
-        RoundRect(memDC, rc.left, rc.top, rc.right, rc.bottom, 8, 8);
-
-        LONG_PTR sel = GetWindowLongPtrW(hWnd, GWLP_USERDATA); // 0 或 1
-        int w = rc.right - rc.left;
-        int itemW = (w - 6) / 2;
-
-        RECT rcSel;
-        if (sel == 0) {
-            rcSel = { 3, 3, 3 + itemW, rc.bottom - 3 };
-        } else {
-            rcSel = { 3 + itemW, 3, rc.right - 3, rc.bottom - 3 };
-        }
-
-        // 选中项纯白药丸与细边框
-        HBRUSH hWhite = CreateSolidBrush(RGB(255, 255, 255));
-        HPEN hBorder = CreatePen(PS_SOLID, 1, RGB(226, 232, 240));
-        SelectObject(memDC, hWhite);
-        SelectObject(memDC, hBorder);
-        RoundRect(memDC, rcSel.left, rcSel.top, rcSel.right, rcSel.bottom, 6, 6);
-        DeleteObject(hWhite);
-        DeleteObject(hBorder);
-
-        SelectObject(memDC, oldBr);
-        SelectObject(memDC, oldPen);
-        DeleteObject(hBg);
-        DeleteObject(hPenBg);
-
-        // 提取两项文本（格式："选项1|选项2"）
-        wchar_t buf[128] = { 0 };
-        GetWindowTextW(hWnd, buf, 128);
-        std::wstring text(buf);
-        std::wstring text1 = text, text2 = text;
-        size_t pipePos = text.find(L'|');
-        if (pipePos != std::wstring::npos) {
-            text1 = text.substr(0, pipePos);
-            text2 = text.substr(pipePos + 1);
-        }
-
-        auto& mw = ManagementWindow::Instance();
-        SetBkMode(memDC, TRANSPARENT);
-
-        // 绘制第一项
-        RECT rc1 = { 3, 3, 3 + itemW, rc.bottom - 3 };
-        SelectObject(memDC, (sel == 0) ? mw.m_hFontBold : mw.m_hFont);
-        SetTextColor(memDC, (sel == 0) ? RGB(65, 100, 222) : RGB(100, 116, 139));
-        DrawTextW(memDC, text1.c_str(), -1, &rc1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-
-        // 绘制第二项
-        RECT rc2 = { 3 + itemW, 3, rc.right - 3, rc.bottom - 3 };
-        SelectObject(memDC, (sel == 1) ? mw.m_hFontBold : mw.m_hFont);
-        SetTextColor(memDC, (sel == 1) ? RGB(65, 100, 222) : RGB(100, 116, 139));
-        DrawTextW(memDC, text2.c_str(), -1, &rc2, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-
-        BitBlt(hdc, 0, 0, rc.right, rc.bottom, memDC, 0, 0, SRCCOPY);
-        SelectObject(memDC, oldBmp);
-        DeleteObject(hBmp);
-        DeleteDC(memDC);
-
-        EndPaint(hWnd, &ps);
-        return 0;
-    }
-    case WM_LBUTTONDOWN: {
-        RECT rc;
-        GetClientRect(hWnd, &rc);
-        int x = LOWORD(lParam);
-        int mid = (rc.right - rc.left) / 2;
-        LONG_PTR oldSel = GetWindowLongPtrW(hWnd, GWLP_USERDATA);
-        LONG_PTR newSel = (x < mid) ? 0 : 1;
-        if (newSel != oldSel) {
-            SetWindowLongPtrW(hWnd, GWLP_USERDATA, newSel);
-            InvalidateRect(hWnd, nullptr, FALSE);
-            SendMessageW(GetParent(hWnd), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(hWnd), BN_CLICKED), reinterpret_cast<LPARAM>(hWnd));
-        }
-        return 0;
-    }
-    case WM_SETCURSOR: {
-        SetCursor(LoadCursor(nullptr, IDC_HAND));
-        return TRUE;
-    }
-    case BM_GETCHECK: {
-        return GetWindowLongPtrW(hWnd, GWLP_USERDATA);
-    }
-    case BM_SETCHECK: {
-        SetWindowLongPtrW(hWnd, GWLP_USERDATA, wParam);
-        InvalidateRect(hWnd, nullptr, FALSE);
-        return 0;
-    }
-    }
-    return DefWindowProcW(hWnd, uMsg, wParam, lParam);
-}
-
-LRESULT CALLBACK SliderProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
-    switch (uMsg) {
-    case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hWnd, &ps);
-        RECT rc;
-        GetClientRect(hWnd, &rc);
-
-        HDC memDC = CreateCompatibleDC(hdc);
-        HBITMAP hBmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
-        HGDIOBJ oldBmp = SelectObject(memDC, hBmp);
-
-        // 卡片纯白底底衬
-        HBRUSH hWhite = reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
-        FillRect(memDC, &rc, hWhite);
-
-        int pos = static_cast<int>(GetWindowLongPtrW(hWnd, GWLP_USERDATA));
-        if (pos < 0) pos = 0;
-        if (pos > 100) pos = 100;
-
-        int cy = (rc.bottom - rc.top) / 2;
-        int trackStartX = 8;
-        int trackEndX = rc.right - 8;
-        int trackW = trackEndX - trackStartX;
-        int knobX = trackStartX + (trackW * pos) / 100;
-
-        // 灰色轨道背景 #E2E8F0
-        HBRUSH hGray = CreateSolidBrush(RGB(226, 232, 240));
-        HPEN hPenGray = CreatePen(PS_SOLID, 1, RGB(226, 232, 240));
-        HGDIOBJ oldBr = SelectObject(memDC, hGray);
-        HGDIOBJ oldPen = SelectObject(memDC, hPenGray);
-        RoundRect(memDC, trackStartX, cy - 3, trackEndX, cy + 3, 4, 4);
-
-        // 蓝色活动轨道 #4164DE
-        if (knobX > trackStartX) {
-            HBRUSH hBlue = CreateSolidBrush(RGB(65, 100, 222));
-            HPEN hPenBlue = CreatePen(PS_SOLID, 1, RGB(65, 100, 222));
-            SelectObject(memDC, hBlue);
-            SelectObject(memDC, hPenBlue);
-            RoundRect(memDC, trackStartX, cy - 3, knobX, cy + 3, 4, 4);
-            DeleteObject(hBlue);
-            DeleteObject(hPenBlue);
-        }
-
-        // 滑块手柄按钮：纯正皇家蓝实心圆点 #4164DE
-        HBRUSH hThumbBr = CreateSolidBrush(RGB(65, 100, 222));
-        HPEN hThumbPen = CreatePen(PS_SOLID, 1, RGB(65, 100, 222));
-        HGDIOBJ oldTBr = SelectObject(memDC, hThumbBr);
-        HGDIOBJ oldTPen = SelectObject(memDC, hThumbPen);
-        Ellipse(memDC, knobX - 7, cy - 7, knobX + 7, cy + 7);
-        SelectObject(memDC, oldTBr);
-        SelectObject(memDC, oldTPen);
-        DeleteObject(hThumbBr);
-        DeleteObject(hThumbPen);
-
-        SelectObject(memDC, oldBr);
-        SelectObject(memDC, oldPen);
-        DeleteObject(hGray);
-        DeleteObject(hPenGray);
-
-        BitBlt(hdc, 0, 0, rc.right, rc.bottom, memDC, 0, 0, SRCCOPY);
-        SelectObject(memDC, oldBmp);
-        DeleteObject(hBmp);
-        DeleteDC(memDC);
-
-        EndPaint(hWnd, &ps);
-        return 0;
-    }
-    case WM_LBUTTONDOWN: {
-        SetCapture(hWnd);
-        RECT rc;
-        GetClientRect(hWnd, &rc);
-        int x = LOWORD(lParam);
-        int trackStartX = 8;
-        int trackEndX = rc.right - 8;
-        int trackW = trackEndX - trackStartX;
-        int newPos = (x - trackStartX) * 100 / (trackW > 0 ? trackW : 1);
-        if (newPos < 0) newPos = 0;
-        if (newPos > 100) newPos = 100;
-        SetWindowLongPtrW(hWnd, GWLP_USERDATA, newPos);
-        InvalidateRect(hWnd, nullptr, FALSE);
-        SendMessageW(GetParent(hWnd), WM_HSCROLL, MAKEWPARAM(newPos, 0), reinterpret_cast<LPARAM>(hWnd));
-        return 0;
-    }
-    case WM_MOUSEMOVE: {
-        if (GetCapture() == hWnd) {
-            RECT rc;
-            GetClientRect(hWnd, &rc);
-            int x = static_cast<short>(LOWORD(lParam));
-            int trackStartX = 8;
-            int trackEndX = rc.right - 8;
-            int trackW = trackEndX - trackStartX;
-            int newPos = (x - trackStartX) * 100 / (trackW > 0 ? trackW : 1);
-            if (newPos < 0) newPos = 0;
-            if (newPos > 100) newPos = 100;
-            SetWindowLongPtrW(hWnd, GWLP_USERDATA, newPos);
-            InvalidateRect(hWnd, nullptr, FALSE);
-            SendMessageW(GetParent(hWnd), WM_HSCROLL, MAKEWPARAM(newPos, 0), reinterpret_cast<LPARAM>(hWnd));
-        }
-        return 0;
-    }
-    case WM_LBUTTONUP: {
-        if (GetCapture() == hWnd) {
-            ReleaseCapture();
-        }
-        return 0;
-    }
-    case WM_SETCURSOR: {
-        SetCursor(LoadCursor(nullptr, IDC_HAND));
-        return TRUE;
-    }
-    case TBM_GETPOS: {
-        return GetWindowLongPtrW(hWnd, GWLP_USERDATA);
-    }
-    case TBM_SETPOS: {
-        SetWindowLongPtrW(hWnd, GWLP_USERDATA, lParam);
-        InvalidateRect(hWnd, nullptr, FALSE);
-        return 0;
-    }
-    }
-    return DefWindowProcW(hWnd, uMsg, wParam, lParam);
-}
-
-LRESULT CALLBACK ToggleSwitchProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
-    switch (uMsg) {
-    case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hWnd, &ps);
-        RECT rc;
-        GetClientRect(hWnd, &rc);
-
-        HDC memDC = CreateCompatibleDC(hdc);
-        HBITMAP hBmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
-        HGDIOBJ oldBmp = SelectObject(memDC, hBmp);
-
-        // 卡片纯白底底衬
-        HBRUSH hWhite = reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
-        FillRect(memDC, &rc, hWhite);
-
-        LONG_PTR chk = GetWindowLongPtrW(hWnd, GWLP_USERDATA);
-        COLORREF pillCol = chk ? RGB(65, 100, 222) : RGB(203, 213, 225); // 蓝 #4164DE 或 灰 #CBD5E1
-
-        HBRUSH hPillBr = CreateSolidBrush(pillCol);
-        HPEN hPillPen = CreatePen(PS_SOLID, 1, pillCol);
-        HGDIOBJ oldBr = SelectObject(memDC, hPillBr);
-        HGDIOBJ oldPen = SelectObject(memDC, hPillPen);
-        RoundRect(memDC, 0, 0, rc.right, rc.bottom, rc.bottom, rc.bottom);
-
-        // 滑块小白球
-        int knobSize = rc.bottom - 4;
-        int knobX = chk ? (rc.right - 2 - knobSize) : 2;
-        HBRUSH hKnobBr = CreateSolidBrush(RGB(255, 255, 255));
-        HPEN hKnobPen = CreatePen(PS_SOLID, 1, RGB(255, 255, 255));
-        SelectObject(memDC, hKnobBr);
-        SelectObject(memDC, hKnobPen);
-        Ellipse(memDC, knobX, 2, knobX + knobSize, 2 + knobSize);
-
-        SelectObject(memDC, oldBr);
-        SelectObject(memDC, oldPen);
-        DeleteObject(hPillBr);
-        DeleteObject(hPillPen);
-        DeleteObject(hKnobBr);
-        DeleteObject(hKnobPen);
-
-        BitBlt(hdc, 0, 0, rc.right, rc.bottom, memDC, 0, 0, SRCCOPY);
-        SelectObject(memDC, oldBmp);
-        DeleteObject(hBmp);
-        DeleteDC(memDC);
-
-        EndPaint(hWnd, &ps);
-        return 0;
-    }
-    case WM_LBUTTONDOWN: {
-        LONG_PTR chk = GetWindowLongPtrW(hWnd, GWLP_USERDATA);
-        SetWindowLongPtrW(hWnd, GWLP_USERDATA, !chk);
-        InvalidateRect(hWnd, nullptr, FALSE);
-        SendMessageW(GetParent(hWnd), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(hWnd), BN_CLICKED), reinterpret_cast<LPARAM>(hWnd));
-        return 0;
-    }
-    case WM_SETCURSOR: {
-        SetCursor(LoadCursor(nullptr, IDC_HAND));
-        return TRUE;
-    }
-    case BM_GETCHECK: {
-        return GetWindowLongPtrW(hWnd, GWLP_USERDATA) ? BST_CHECKED : BST_UNCHECKED;
-    }
-    case BM_SETCHECK: {
-        SetWindowLongPtrW(hWnd, GWLP_USERDATA, (wParam == BST_CHECKED || wParam == 1) ? 1 : 0);
-        InvalidateRect(hWnd, nullptr, FALSE);
-        return 0;
-    }
-    }
-    return DefWindowProcW(hWnd, uMsg, wParam, lParam);
-}
-
-static WNDPROC s_oldEditProc = nullptr;
-static LRESULT CALLBACK CueEditProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
-    if (uMsg == WM_PAINT) {
-        LRESULT res = CallWindowProcW(s_oldEditProc, hWnd, uMsg, wParam, lParam);
-        int len = GetWindowTextLengthW(hWnd);
-        if (len == 0 && GetFocus() != hWnd) {
-            HDC hdc = GetDC(hWnd);
-            RECT rc;
-            GetClientRect(hWnd, &rc);
-            rc.left += 8;
-            SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, RGB(148, 163, 184)); // #94A3B8
-            auto& mw = ManagementWindow::Instance();
-            SelectObject(hdc, mw.m_hFont);
-            DrawTextW(hdc, L"输入新类别名称", -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            ReleaseDC(hWnd, hdc);
-        }
-        return res;
-    } else if (uMsg == WM_SETFOCUS || uMsg == WM_KILLFOCUS) {
-        InvalidateRect(hWnd, nullptr, TRUE);
-    }
-    return CallWindowProcW(s_oldEditProc, hWnd, uMsg, wParam, lParam);
-}
-
-LRESULT CALLBACK TabPanelProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
-    switch (uMsg) {
-    case WM_ERASEBKGND:
-        return 1;
-    case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hWnd, &ps);
-        RECT rc;
-        GetClientRect(hWnd, &rc);
-
-        HDC memDC = CreateCompatibleDC(hdc);
-        HBITMAP hBmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
-        HGDIOBJ oldBmp = SelectObject(memDC, hBmp);
-
-        LONG_PTR panelTag = GetWindowLongPtrW(hWnd, GWLP_USERDATA);
-
-        if (panelTag == 3) { // 设置面板
-            // 浅灰背景 #F5F6F8
-            HBRUSH hBg = CreateSolidBrush(RGB(245, 246, 248));
-            FillRect(memDC, &rc, hBg);
-            DeleteObject(hBg);
-
-            auto& mw = ManagementWindow::Instance();
-
-            // 1. 页面标题（直接绘制，保证纯净无灰边）
-            SetBkMode(memDC, TRANSPARENT);
-            SelectObject(memDC, mw.m_hFontTitle);
-            SetTextColor(memDC, RGB(15, 23, 42)); // #0F172A
-            RECT rcTitle = { 24, 14, 400, 42 };
-            DrawTextW(memDC, L"时钟与偏好设置", -1, &rcTitle, DT_LEFT | DT_TOP | DT_SINGLELINE);
-
-            // 右上角脏状态提示
-            SelectObject(memDC, mw.m_hFontBold);
-            if (mw.m_isDirty) {
-                SetTextColor(memDC, RGB(217, 119, 6)); // #D97706
-                RECT rcDirty = { rc.right - 200, 14, rc.right - 24, 36 };
-                DrawTextW(memDC, L"● 有未保存的修改", -1, &rcDirty, DT_RIGHT | DT_TOP | DT_SINGLELINE);
-            } else {
-                SetTextColor(memDC, RGB(16, 185, 129)); // #10B981
-                RECT rcClean = { rc.right - 200, 14, rc.right - 24, 36 };
-                DrawTextW(memDC, L"✓ 设置已保存", -1, &rcClean, DT_RIGHT | DT_TOP | DT_SINGLELINE);
-            }
-
-            // 绘制 4 张纯白卡片：
-            HBRUSH hWhite = reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
-            HPEN hPen = CreatePen(PS_SOLID, 1, RGB(226, 232, 240)); // #E2E8F0
-            HGDIOBJ oldBr = SelectObject(memDC, hWhite);
-            HGDIOBJ oldPen = SelectObject(memDC, hPen);
-
-            // 卡片 1：悬浮时钟 (x=24, y=56, w=450, h=194)
-            RoundRect(memDC, 24, 56, 474, 250, 14, 14);
-
-            // 卡片 2：外观预览 (x=488, y=56, w=336, h=194)
-            RoundRect(memDC, 488, 56, rc.right - 24, 250, 14, 14);
-
-            // 卡片 3：休息设置 (x=24, y=262, w=800, h=160)
-            RoundRect(memDC, 24, 262, rc.right - 24, 422, 14, 14);
-
-            // 卡片 4：专注类别 (x=24, y=434, w=800, h=164)
-            RoundRect(memDC, 24, 434, rc.right - 24, 598, 14, 14);
-
-            SelectObject(memDC, oldBr);
-            SelectObject(memDC, oldPen);
-            DeleteObject(hPen);
-
-            // 卡片标题与图标（直接绘制，绝无灰块）
-            SelectObject(memDC, mw.m_hFontSection);
-            SetTextColor(memDC, RGB(15, 23, 42));
-
-            // 卡片 1 标题：悬浮时钟
-            RECT rcH1 = { 42, 70, 200, 92 };
-            DrawTextW(memDC, L"⏱ 悬浮时钟", -1, &rcH1, DT_LEFT | DT_TOP | DT_SINGLELINE);
-
-            // 卡片 2 标题：外观预览
-            SelectObject(memDC, mw.m_hFont);
-            SetTextColor(memDC, RGB(100, 116, 139));
-            RECT rcH2 = { 506, 70, 650, 92 };
-            DrawTextW(memDC, L"外观预览", -1, &rcH2, DT_LEFT | DT_TOP | DT_SINGLELINE);
-
-            // 卡片 3 标题：休息设置
-            SelectObject(memDC, mw.m_hFontSection);
-            SetTextColor(memDC, RGB(15, 23, 42));
-            RECT rcH3 = { 42, 276, 200, 298 };
-            DrawTextW(memDC, L"☕ 休息设置", -1, &rcH3, DT_LEFT | DT_TOP | DT_SINGLELINE);
-
-            SelectObject(memDC, mw.m_hFontSub);
-            SetTextColor(memDC, RGB(100, 116, 139));
-            RECT rcH3Tag = { rc.right - 100, 278, rc.right - 42, 298 };
-            DrawTextW(memDC, L"5 分钟", -1, &rcH3Tag, DT_RIGHT | DT_TOP | DT_SINGLELINE);
-
-            // 休息背景媒体外框 (纯浅色胶囊 #F8FAFC, 细边框 #E2E8F0)
-            HBRUSH hMediaBg = CreateSolidBrush(RGB(248, 250, 252));
-            HPEN hMediaPen = CreatePen(PS_SOLID, 1, RGB(226, 232, 240));
-            HGDIOBJ oldMediaBr = SelectObject(memDC, hMediaBg);
-            HGDIOBJ oldMediaPen = SelectObject(memDC, hMediaPen);
-            RoundRect(memDC, 118, 343, 686, 377, 6, 6);
-            SelectObject(memDC, oldMediaBr);
-            SelectObject(memDC, oldMediaPen);
-            DeleteObject(hMediaBg);
-            DeleteObject(hMediaPen);
-
-            // 卡片 4 标题：专注类别
-            SelectObject(memDC, mw.m_hFontSection);
-            SetTextColor(memDC, RGB(15, 23, 42));
-            RECT rcH4 = { 42, 448, 200, 470 };
-            DrawTextW(memDC, L"🏷 专注类别", -1, &rcH4, DT_LEFT | DT_TOP | DT_SINGLELINE);
-
-            // ListBox 类别列表外框 (细边框 #E2E8F0, 6px 圆角)
-            HPEN hListPen = CreatePen(PS_SOLID, 1, RGB(226, 232, 240));
-            HGDIOBJ oldLPen = SelectObject(memDC, hListPen);
-            HGDIOBJ oldLBr = SelectObject(memDC, GetStockObject(NULL_BRUSH));
-            RoundRect(memDC, 41, 481, 373, 585, 8, 8);
-            SelectObject(memDC, oldLPen);
-            SelectObject(memDC, oldLBr);
-            DeleteObject(hListPen);
-
-        } else {
-            // 纯白整版面板
-            HBRUSH hWhite = reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
-            FillRect(memDC, &rc, hWhite);
-
-            HPEN hPen = CreatePen(PS_SOLID, 1, RGB(226, 232, 240));
-            HGDIOBJ oldPen = SelectObject(memDC, hPen);
-            HGDIOBJ oldBr = SelectObject(memDC, GetStockObject(NULL_BRUSH));
-            RoundRect(memDC, rc.left, rc.top, rc.right, rc.bottom, 12, 12);
-            SelectObject(memDC, oldPen);
-            SelectObject(memDC, oldBr);
-            DeleteObject(hPen);
-        }
-
-        BitBlt(hdc, 0, 0, rc.right, rc.bottom, memDC, 0, 0, SRCCOPY);
-        SelectObject(memDC, oldBmp);
-        DeleteObject(hBmp);
-        DeleteDC(memDC);
-
-        EndPaint(hWnd, &ps);
-        return 0;
-    }
-    case WM_CTLCOLORSTATIC:
-    case WM_CTLCOLORBTN: {
-        HDC hdc = reinterpret_cast<HDC>(wParam);
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, RGB(30, 41, 59));
-        return reinterpret_cast<INT_PTR>(GetStockObject(WHITE_BRUSH));
-    }
-    case WM_CTLCOLOREDIT: {
-        HWND hCtl = reinterpret_cast<HWND>(lParam);
-        HDC hdc = reinterpret_cast<HDC>(wParam);
-        if (GetDlgCtrlID(hCtl) == ID_EDIT_MEDIA_PATH) {
-            SetTextColor(hdc, RGB(51, 65, 85));
-            SetBkColor(hdc, RGB(248, 250, 252));
-            HBRUSH hBr = ManagementWindow::Instance().GetMediaPathBrush();
-            return reinterpret_cast<INT_PTR>(hBr ? hBr : GetStockObject(WHITE_BRUSH));
-        }
-        SetTextColor(hdc, RGB(15, 23, 42));
-        SetBkColor(hdc, RGB(255, 255, 255));
-        return reinterpret_cast<INT_PTR>(GetStockObject(WHITE_BRUSH));
-    }
-    case WM_CTLCOLORLISTBOX: {
-        HDC hdc = reinterpret_cast<HDC>(wParam);
-        SetTextColor(hdc, RGB(15, 23, 42));
-        SetBkColor(hdc, RGB(255, 255, 255));
-        return reinterpret_cast<INT_PTR>(GetStockObject(WHITE_BRUSH));
-    }
-    case WM_MEASUREITEM:
-    case WM_HSCROLL:
-    case WM_COMMAND:
-    case WM_NOTIFY:
-    case WM_DRAWITEM:
-        return SendMessageW(GetParent(hWnd), uMsg, wParam, lParam);
-    }
-    return DefWindowProcW(hWnd, uMsg, wParam, lParam);
-}
-
-std::wstring FormatDuration(int64_t seconds) {
-    int64_t hrs = seconds / 3600;
-    int64_t mins = (seconds % 3600) / 60;
-    int64_t secs = seconds % 60;
-
-    std::wstringstream ss;
-    if (hrs > 0) {
-        ss << hrs << L"小时 " << mins << L"分 " << secs << L"秒";
-    } else if (mins > 0) {
-        ss << mins << L"分 " << secs << L"秒";
-    } else {
-        ss << secs << L"秒";
-    }
-    return ss.str();
-}
-
-std::wstring FormatTimestamp(int64_t timestamp) {
-    std::time_t t = static_cast<std::time_t>(timestamp);
-    std::tm tm{};
-    localtime_s(&tm, &t);
-
-    std::wstringstream ss;
-    ss << std::put_time(&tm, L"%Y-%m-%d %H:%M");
-    return ss.str();
-}
-
-COLORREF ParseHexColor(const std::string& hex) {
-    unsigned int r = 15, g = 23, b = 42;
-    utils::ParseHexRgb(hex, r, g, b);
-    return RGB(r, g, b);
-}
-
-} // namespace
+using namespace management_detail;
 
 ManagementWindow& ManagementWindow::Instance() {
     static ManagementWindow instance;
@@ -606,21 +33,6 @@ ManagementWindow& ManagementWindow::Instance() {
 ManagementWindow::ManagementWindow() = default;
 
 ManagementWindow::~ManagementWindow() {
-    if (m_hFont) DeleteObject(m_hFont);
-    if (m_hFontBold) DeleteObject(m_hFontBold);
-    if (m_hFontSub) DeleteObject(m_hFontSub);
-    if (m_hFontSection) DeleteObject(m_hFontSection);
-    if (m_hFontTitle) DeleteObject(m_hFontTitle);
-
-    if (m_hBrushBg) DeleteObject(m_hBrushBg);
-    if (m_hBrushCard) DeleteObject(m_hBrushCard);
-    if (m_hBrushInput) DeleteObject(m_hBrushInput);
-    if (m_hBrushAccent) DeleteObject(m_hBrushAccent);
-    if (m_hBrushBorder) DeleteObject(m_hBrushBorder);
-    if (m_hBrushCardSub) DeleteObject(m_hBrushCardSub);
-    if (m_hBrushMediaPath) DeleteObject(m_hBrushMediaPath);
-    if (m_hPenBorder) DeleteObject(m_hPenBorder);
-
     if (m_hWnd) {
         DestroyWindow(m_hWnd);
         m_hWnd = nullptr;
@@ -637,15 +49,15 @@ bool ManagementWindow::Create() {
 
     HINSTANCE hInstance = GetModuleHandle(nullptr);
 
-    // 浅灰背景、纯白卡片、皇家蓝强调色体系
-    m_hBrushBg = CreateSolidBrush(RGB(245, 246, 248));       // #F5F6F8 现代浅灰底
-    m_hBrushCard = CreateSolidBrush(RGB(255, 255, 255));     // #FFFFFF 纯白卡片底
-    m_hBrushInput = CreateSolidBrush(RGB(255, 255, 255));    // #FFFFFF 白色输入底
-    m_hBrushAccent = CreateSolidBrush(RGB(65, 100, 222));    // #4164DE 皇家蓝强调色
-    m_hBrushBorder = CreateSolidBrush(RGB(226, 232, 240));   // #E2E8F0 Slate-200 边框
-    m_hBrushCardSub = CreateSolidBrush(RGB(241, 245, 249));  // #F1F5F9 辅助浅灰底
-    m_hBrushMediaPath = CreateSolidBrush(RGB(248, 250, 252));// #F8FAFC 媒体路径浅灰底
-    m_hPenBorder = CreatePen(PS_SOLID, 1, RGB(226, 232, 240));
+    // 浅灰背景、纯白卡片、皇家蓝强调色体系（由 RAII 包装器自动管理生命周期）
+    m_hBrushBg.reset(CreateSolidBrush(RGB(245, 246, 248)));       // #F5F6F8 现代浅灰底
+    m_hBrushCard.reset(CreateSolidBrush(RGB(255, 255, 255)));     // #FFFFFF 纯白卡片底
+    m_hBrushInput.reset(CreateSolidBrush(RGB(255, 255, 255)));    // #FFFFFF 白色输入底
+    m_hBrushAccent.reset(CreateSolidBrush(RGB(65, 100, 222)));    // #4164DE 皇家蓝强调色
+    m_hBrushBorder.reset(CreateSolidBrush(RGB(226, 232, 240)));   // #E2E8F0 Slate-200 边框
+    m_hBrushCardSub.reset(CreateSolidBrush(RGB(241, 245, 249)));  // #F1F5F9 辅助浅灰底
+    m_hBrushMediaPath.reset(CreateSolidBrush(RGB(248, 250, 252)));// #F8FAFC 媒体路径浅灰底
+    m_hPenBorder.reset(CreatePen(PS_SOLID, 1, RGB(226, 232, 240)));
 
     // 注册主窗口类
     WNDCLASSEXW wc{};
@@ -656,7 +68,7 @@ bool ManagementWindow::Create() {
     wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(IDI_APP_ICON));
     wc.hIconSm = (HICON)LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = m_hBrushBg;
+    wc.hbrBackground = m_hBrushBg.get();
     wc.lpszClassName = MANAGEMENT_WINDOW_CLASS;
     RegisterClassExW(&wc);
 
@@ -667,9 +79,20 @@ bool ManagementWindow::Create() {
     wcPanel.lpfnWndProc = TabPanelProc;
     wcPanel.hInstance = hInstance;
     wcPanel.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wcPanel.hbrBackground = m_hBrushBg;
+    wcPanel.hbrBackground = m_hBrushBg.get();
     wcPanel.lpszClassName = TAB_PANEL_CLASS;
     RegisterClassExW(&wcPanel);
+
+    // 注册近7日专注柱状图控件类
+    WNDCLASSEXW wcChart{};
+    wcChart.cbSize = sizeof(WNDCLASSEXW);
+    wcChart.style = CS_HREDRAW | CS_VREDRAW;
+    wcChart.lpfnWndProc = StatsChartProc;
+    wcChart.hInstance = hInstance;
+    wcChart.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wcChart.hbrBackground = nullptr;
+    wcChart.lpszClassName = STATS_CHART_CLASS;
+    RegisterClassExW(&wcChart);
 
     // 注册时钟实时预览控件类
     WNDCLASSEXW wcPreview{};
@@ -716,35 +139,35 @@ bool ManagementWindow::Create() {
     RegisterClassExW(&wcToggle);
 
     // 严格遵循字体层次：正文 14px、粗体 14px、辅助说明 12px、分组标题 15px、页面主指标 20px
-    m_hFont = CreateFontW(
+    m_hFont.reset(CreateFontW(
         -14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"
-    );
+    ));
 
-    m_hFontBold = CreateFontW(
+    m_hFontBold.reset(CreateFontW(
         -14, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"
-    );
+    ));
 
-    m_hFontSub = CreateFontW(
+    m_hFontSub.reset(CreateFontW(
         -12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"
-    );
+    ));
 
-    m_hFontSection = CreateFontW(
+    m_hFontSection.reset(CreateFontW(
         -15, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"
-    );
+    ));
 
-    m_hFontTitle = CreateFontW(
+    m_hFontTitle.reset(CreateFontW(
         -20, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI"
-    );
+    ));
 
     int w = 864;
     int h = 728;
@@ -848,30 +271,38 @@ void ManagementWindow::CreateStatsPage(HWND hWnd) {
     SetWindowLongPtrW(m_hPanelStats, GWLP_USERDATA, 1);
 
     // 今日学习
-    HWND hGrpToday = CreateWindowW(L"STATIC", L"今日专注", WS_CHILD | WS_VISIBLE, 42, 28, 350, 22, m_hPanelStats, nullptr, hInstance, nullptr);
-    SendMessage(hGrpToday, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSection), TRUE);
+    HWND hGrpToday = CreateWindowW(L"STATIC", L"今日专注", WS_CHILD | WS_VISIBLE, 42, 22, 350, 22, m_hPanelStats, nullptr, hInstance, nullptr);
+    SendMessage(hGrpToday, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSection.get()), TRUE);
 
-    m_hStaticToday = CreateWindowW(L"STATIC", L"今日学习：0分 0秒 (0次)", WS_CHILD | WS_VISIBLE, 42, 56, 350, 32, m_hPanelStats, nullptr, hInstance, nullptr);
-    SendMessage(m_hStaticToday, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontTitle), TRUE);
+    m_hStaticToday = CreateWindowW(L"STATIC", L"今日学习：0分 0秒 (0次)", WS_CHILD | WS_VISIBLE, 42, 48, 350, 32, m_hPanelStats, nullptr, hInstance, nullptr);
+    SendMessage(m_hStaticToday, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontTitle.get()), TRUE);
 
     // 累计学习
-    HWND hGrpTotal = CreateWindowW(L"STATIC", L"累计专注", WS_CHILD | WS_VISIBLE, 420, 28, 350, 22, m_hPanelStats, nullptr, hInstance, nullptr);
-    SendMessage(hGrpTotal, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSection), TRUE);
+    HWND hGrpTotal = CreateWindowW(L"STATIC", L"累计专注", WS_CHILD | WS_VISIBLE, 420, 22, 350, 22, m_hPanelStats, nullptr, hInstance, nullptr);
+    SendMessage(hGrpTotal, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSection.get()), TRUE);
 
-    m_hStaticTotal = CreateWindowW(L"STATIC", L"累计总计：0分 0秒 (0次)", WS_CHILD | WS_VISIBLE, 420, 56, 350, 32, m_hPanelStats, nullptr, hInstance, nullptr);
-    SendMessage(m_hStaticTotal, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontTitle), TRUE);
+    m_hStaticTotal = CreateWindowW(L"STATIC", L"累计总计：0分 0秒 (0次)", WS_CHILD | WS_VISIBLE, 420, 48, 350, 32, m_hPanelStats, nullptr, hInstance, nullptr);
+    SendMessage(m_hStaticTotal, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontTitle.get()), TRUE);
+
+    // 近7日专注趋势柱状图
+    m_hStatsChartWnd = CreateWindowExW(
+        0, STATS_CHART_CLASS, nullptr,
+        WS_CHILD | WS_VISIBLE,
+        42, 92, 764, 152,
+        m_hPanelStats, reinterpret_cast<HMENU>(ID_STATS_CHART), hInstance, nullptr
+    );
 
     // 类别分布列表
-    HWND hGrpCat = CreateWindowW(L"STATIC", L"类别专注分布明细", WS_CHILD | WS_VISIBLE, 42, 106, 350, 22, m_hPanelStats, nullptr, hInstance, nullptr);
-    SendMessage(hGrpCat, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSection), TRUE);
+    HWND hGrpCat = CreateWindowW(L"STATIC", L"类别专注分布明细", WS_CHILD | WS_VISIBLE, 42, 258, 350, 22, m_hPanelStats, nullptr, hInstance, nullptr);
+    SendMessage(hGrpCat, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSection.get()), TRUE);
 
     m_hListCatStats = CreateWindowExW(
         WS_EX_CLIENTEDGE, WC_LISTVIEWW, nullptr,
         WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL,
-        42, 136, 764, 435,
+        42, 286, 764, 290,
         m_hPanelStats, nullptr, hInstance, nullptr
     );
-    SendMessage(m_hListCatStats, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    SendMessage(m_hListCatStats, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
     ListView_SetExtendedListViewStyle(m_hListCatStats, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
 
     LVCOLUMNW col{};
@@ -903,16 +334,30 @@ void ManagementWindow::CreateRecordsPage(HWND hWnd) {
     );
     SetWindowLongPtrW(m_hPanelRecords, GWLP_USERDATA, 2);
 
-    HWND hLblFilter = CreateWindowW(L"STATIC", L"筛选类别：", WS_CHILD | WS_VISIBLE, 42, 24, 75, 20, m_hPanelRecords, nullptr, hInstance, nullptr);
-    SendMessage(hLblFilter, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    HWND hLblFilter = CreateWindowW(L"STATIC", L"筛选类别：", WS_CHILD | WS_VISIBLE, 42, 24, 72, 20, m_hPanelRecords, nullptr, hInstance, nullptr);
+    SendMessage(hLblFilter, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
 
     m_hComboFilter = CreateWindowW(
         L"COMBOBOX", nullptr,
         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-        122, 20, 200, 240,
+        116, 20, 152, 240,
         m_hPanelRecords, reinterpret_cast<HMENU>(ID_COMBO_FILTER), hInstance, nullptr
     );
-    SendMessage(m_hComboFilter, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    SendMessage(m_hComboFilter, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
+
+    m_hBtnExportData = CreateWindowW(
+        L"BUTTON", L"导出 JSON",
+        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+        282, 18, 96, 32,
+        m_hPanelRecords, reinterpret_cast<HMENU>(ID_BTN_EXPORT_DATA), hInstance, nullptr
+    );
+
+    m_hBtnImportMerge = CreateWindowW(
+        L"BUTTON", L"导入合并",
+        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+        386, 18, 96, 32,
+        m_hPanelRecords, reinterpret_cast<HMENU>(ID_BTN_IMPORT_MERGE), hInstance, nullptr
+    );
 
     m_hBtnChangeCat = CreateWindowW(
         L"BUTTON", L"修改记录分类",
@@ -934,7 +379,7 @@ void ManagementWindow::CreateRecordsPage(HWND hWnd) {
         42, 64, 764, 505,
         m_hPanelRecords, reinterpret_cast<HMENU>(ID_LIST_RECORDS), hInstance, nullptr
     );
-    SendMessage(m_hListRecords, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    SendMessage(m_hListRecords, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
     ListView_SetExtendedListViewStyle(m_hListRecords, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
 
     LVCOLUMNW col{};
@@ -971,7 +416,7 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
     // ==========================================
     // 待机显示
     HWND hLblIdle = CreateWindowW(L"STATIC", L"待机显示", WS_CHILD | WS_VISIBLE, 42, 108, 80, 20, m_hPanelSettings, nullptr, hInstance, nullptr);
-    SendMessage(hLblIdle, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    SendMessage(hLblIdle, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
 
     m_hSegIdleMode = CreateWindowW(
         SEGMENTED_CONTROL_CLASS, L"当前时间|计划倒计时",
@@ -982,7 +427,7 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
 
     // 背景不透明度
     HWND hLblOpac = CreateWindowW(L"STATIC", L"背景不透明度", WS_CHILD | WS_VISIBLE, 42, 148, 100, 20, m_hPanelSettings, nullptr, hInstance, nullptr);
-    SendMessage(hLblOpac, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    SendMessage(hLblOpac, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
 
     m_hSliderOpacity = CreateWindowW(
         SLIDER_CONTROL_CLASS, nullptr,
@@ -992,11 +437,11 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
     );
 
     m_hStaticOpacityVal = CreateWindowW(L"STATIC", L"85%", WS_CHILD | WS_VISIBLE | SS_RIGHT, 400, 148, 54, 20, m_hPanelSettings, nullptr, hInstance, nullptr);
-    SendMessage(m_hStaticOpacityVal, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontBold), TRUE);
+    SendMessage(m_hStaticOpacityVal, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontBold.get()), TRUE);
 
     // 时间大小与文字颜色
     HWND hLblFont = CreateWindowW(L"STATIC", L"时间大小", WS_CHILD | WS_VISIBLE, 42, 184, 80, 18, m_hPanelSettings, nullptr, hInstance, nullptr);
-    SendMessage(hLblFont, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSub), TRUE);
+    SendMessage(hLblFont, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSub.get()), TRUE);
 
     m_hComboFontSize = CreateWindowW(
         L"COMBOBOX", nullptr,
@@ -1004,14 +449,14 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
         42, 204, 190, 180,
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_COMBO_FONT_SIZE), hInstance, nullptr
     );
-    SendMessage(m_hComboFontSize, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    SendMessage(m_hComboFontSize, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
     SendMessageW(m_hComboFontSize, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"微型 · 18 pt"));
     SendMessageW(m_hComboFontSize, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"标准 · 22 pt"));
     SendMessageW(m_hComboFontSize, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"醒目 · 26 pt"));
     SendMessageW(m_hComboFontSize, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"特大 · 32 pt"));
 
     HWND hLblCol = CreateWindowW(L"STATIC", L"文字颜色", WS_CHILD | WS_VISIBLE, 254, 184, 80, 18, m_hPanelSettings, nullptr, hInstance, nullptr);
-    SendMessage(hLblCol, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSub), TRUE);
+    SendMessage(hLblCol, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontSub.get()), TRUE);
 
     m_hComboTextColor = CreateWindowW(
         L"COMBOBOX", nullptr,
@@ -1019,7 +464,7 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
         254, 204, 200, 180,
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_COMBO_TEXT_COLOR), hInstance, nullptr
     );
-    SendMessage(m_hComboTextColor, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    SendMessage(m_hComboTextColor, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
     SendMessageW(m_hComboTextColor, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"曜石黑"));
     SendMessageW(m_hComboTextColor, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"晨曦蓝"));
     SendMessageW(m_hComboTextColor, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"初音绿"));
@@ -1041,7 +486,7 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
     // 卡片 3：休息设置 (x=24, y=262, w=800, h=160)
     // ==========================================
     HWND hLblFinish = CreateWindowW(L"STATIC", L"专注结束后", WS_CHILD | WS_VISIBLE, 42, 312, 100, 20, m_hPanelSettings, nullptr, hInstance, nullptr);
-    SendMessage(hLblFinish, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    SendMessage(hLblFinish, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
 
     m_hSegBreakMode = CreateWindowW(
         SEGMENTED_CONTROL_CLASS, L"自动全屏休息|先提醒我",
@@ -1051,7 +496,7 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
     );
 
     HWND hLblMedia = CreateWindowW(L"STATIC", L"休息背景", WS_CHILD | WS_VISIBLE, 42, 350, 80, 20, m_hPanelSettings, nullptr, hInstance, nullptr);
-    SendMessage(hLblMedia, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    SendMessage(hLblMedia, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
 
     m_hEditMediaPath = CreateWindowExW(
         0, L"EDIT", L"",
@@ -1059,7 +504,7 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
         126, 348, 552, 24,
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_EDIT_MEDIA_PATH), hInstance, nullptr
     );
-    SendMessage(m_hEditMediaPath, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    SendMessage(m_hEditMediaPath, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
 
     m_hBtnBrowseMedia = CreateWindowW(
         L"BUTTON", L"更换文件",
@@ -1069,7 +514,7 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
     );
 
     HWND hLblMuted = CreateWindowW(L"STATIC", L"静音播放", WS_CHILD | WS_VISIBLE, 42, 392, 80, 20, m_hPanelSettings, nullptr, hInstance, nullptr);
-    SendMessage(hLblMuted, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    SendMessage(hLblMuted, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
 
     m_hToggleVideoMuted = CreateWindowW(
         TOGGLE_SWITCH_CLASS, nullptr,
@@ -1087,7 +532,7 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
         42, 482, 330, 102,
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_LIST_CATEGORIES), hInstance, nullptr
     );
-    SendMessage(m_hListCategories, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    SendMessage(m_hListCategories, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
 
     m_hEditNewCat = CreateWindowExW(
         0, L"EDIT", L"",
@@ -1095,9 +540,9 @@ void ManagementWindow::CreateSettingsPage(HWND hWnd) {
         388, 482, 256, 32,
         m_hPanelSettings, reinterpret_cast<HMENU>(ID_EDIT_NEW_CAT), hInstance, nullptr
     );
-    SendMessage(m_hEditNewCat, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont), TRUE);
+    SendMessage(m_hEditNewCat, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFont.get()), TRUE);
     SendMessageW(m_hEditNewCat, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"输入新类别名称"));
-    s_oldEditProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(m_hEditNewCat, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(CueEditProc)));
+    InstallCueEditSubclass(m_hEditNewCat);
 
     m_hBtnAddCat = CreateWindowW(
         L"BUTTON", L"添加类别",
@@ -1162,6 +607,10 @@ void ManagementWindow::RefreshAll() {
 void ManagementWindow::RefreshStats() {
     StudyStatistics stats = Repository::Instance().GetOverallStatistics();
     auto catStats = Repository::Instance().GetCategoryStatistics();
+    m_cachedDailyStats = Repository::Instance().GetDailyStatistics(7);
+    if (m_hStatsChartWnd) {
+        InvalidateRect(m_hStatsChartWnd, nullptr, TRUE);
+    }
 
     // 更新今日和累计
     std::wstringstream ssToday;
@@ -1488,6 +937,56 @@ void ManagementWindow::OnBrowseMedia() {
     }
 }
 
+void ManagementWindow::OnExportData() {
+    wchar_t fileName[MAX_PATH] = L"yanlv_records.json";
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(OPENFILENAMEW);
+    ofn.hwndOwner = m_hWnd;
+    ofn.lpstrFilter = L"JSON 备份文件 (*.json)\0*.json\0所有文件 (*.*)\0*.*\0";
+    ofn.lpstrFile = fileName;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = L"json";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+
+    if (!GetSaveFileNameW(&ofn)) {
+        return;
+    }
+
+    if (Repository::Instance().ExportRecordsToJson(fileName)) {
+        MessageBoxW(m_hWnd, L"已成功导出专注记录和分类数据到 JSON 文件！", L"导出成功", MB_OK | MB_ICONINFORMATION);
+    } else {
+        MessageBoxW(m_hWnd, L"导出 JSON 文件失败，请检查目标路径权限。", L"导出失败", MB_OK | MB_ICONERROR);
+    }
+}
+
+void ManagementWindow::OnImportMerge() {
+    wchar_t fileName[MAX_PATH] = L"";
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(OPENFILENAMEW);
+    ofn.hwndOwner = m_hWnd;
+    ofn.lpstrFilter = L"支持的数据文件 (*.json;*.db;*.sqlite)\0*.json;*.db;*.sqlite\0JSON 文件 (*.json)\0*.json\0SQLite 数据库 (*.db;*.sqlite)\0*.db;*.sqlite\0所有文件 (*.*)\0*.*\0";
+    ofn.lpstrFile = fileName;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+
+    if (!GetOpenFileNameW(&ofn)) {
+        return;
+    }
+
+    SyncSummary summary;
+    if (Repository::Instance().ImportAndMergeFromFile(fileName, summary)) {
+        RefreshAll();
+        std::wstringstream ss;
+        ss << L"导入与合并完成：\n\n"
+           << L"• 新增专注分类：" << summary.categoriesAdded << L" 个\n"
+           << L"• 合并导入记录：" << summary.recordsAdded << L" 条\n"
+           << L"• 自动去重跳过：" << summary.recordsSkipped << L" 条";
+        MessageBoxW(m_hWnd, ss.str().c_str(), L"导入合并成功", MB_OK | MB_ICONINFORMATION);
+    } else {
+        MessageBoxW(m_hWnd, L"导入失败：不支持的文件格式或文件已损坏。", L"导入失败", MB_OK | MB_ICONERROR);
+    }
+}
+
 void ManagementWindow::OnSaveSettings() {
     AppConfig config;
     Repository::Instance().LoadConfig(config);
@@ -1540,123 +1039,6 @@ void ManagementWindow::OnSaveSettings() {
     SetDirty(false);
 }
 
-LRESULT CALLBACK ManagementWindow::ClockPreviewProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
-    if (uMsg == WM_PAINT) {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hWnd, &ps);
-        RECT rc;
-        GetClientRect(hWnd, &rc);
-        int w = rc.right - rc.left;
-        int h = rc.bottom - rc.top;
-
-        HDC memDC = CreateCompatibleDC(hdc);
-        HBITMAP hBmp = CreateCompatibleBitmap(hdc, w, h);
-        HGDIOBJ oldBmp = SelectObject(memDC, hBmp);
-
-        // 0. 先填充纯白底色，消除圆角外部黑边
-        HBRUSH hWhiteBg = reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
-        FillRect(memDC, &rc, hWhiteBg);
-
-        // 1. 模拟桌面浅灰蓝圆角画布 #E8EEF5
-        HBRUSH hCanvasBr = CreateSolidBrush(RGB(232, 238, 245));
-        HPEN hCanvasPen = CreatePen(PS_SOLID, 1, RGB(226, 232, 240));
-        HGDIOBJ oldBr = SelectObject(memDC, hCanvasBr);
-        HGDIOBJ oldPen = SelectObject(memDC, hCanvasPen);
-        RoundRect(memDC, 0, 0, w, h, 14, 14);
-        SelectObject(memDC, oldBr);
-        SelectObject(memDC, oldPen);
-        DeleteObject(hCanvasBr);
-        DeleteObject(hCanvasPen);
-
-        // 2. 居中绘制桌面悬浮时钟胶囊小部件
-        auto& mw = ManagementWindow::Instance();
-        int capW = 150;
-        int capH = 52;
-        int capX = (w - capW) / 2;
-        int capY = (h - capH) / 2;
-
-        float alpha = mw.m_previewOpacity / 100.0f;
-        if (alpha > 0.0f) {
-            HDC blendDC = CreateCompatibleDC(memDC);
-            BITMAPINFO bmi{};
-            bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-            bmi.bmiHeader.biWidth = capW;
-            bmi.bmiHeader.biHeight = capH;
-            bmi.bmiHeader.biPlanes = 1;
-            bmi.bmiHeader.biBitCount = 32;
-            bmi.bmiHeader.biCompression = BI_RGB;
-
-            void* pBits = nullptr;
-            HBITMAP hBlendBmp = CreateDIBSection(blendDC, &bmi, DIB_RGB_COLORS, &pBits, nullptr, 0);
-            HGDIOBJ oldBlendBmp = SelectObject(blendDC, hBlendBmp);
-
-            HBRUSH hWhiteBr = CreateSolidBrush(RGB(255, 255, 255));
-            RECT blendRc{ 0, 0, capW, capH };
-            FillRect(blendDC, &blendRc, hWhiteBr);
-            DeleteObject(hWhiteBr);
-
-            BLENDFUNCTION bf{};
-            bf.BlendOp = AC_SRC_OVER;
-            bf.SourceConstantAlpha = static_cast<BYTE>(alpha * 255.0f);
-
-            HRGN hRgn = CreateRoundRectRgn(capX, capY, capX + capW, capY + capH, 16, 16);
-            SelectClipRgn(memDC, hRgn);
-            GdiAlphaBlend(memDC, capX, capY, capW, capH, blendDC, 0, 0, capW, capH, bf);
-            SelectClipRgn(memDC, nullptr);
-            DeleteObject(hRgn);
-
-            SelectObject(blendDC, oldBlendBmp);
-            DeleteObject(hBlendBmp);
-            DeleteDC(blendDC);
-
-            HPEN hCapPen = CreatePen(PS_SOLID, 1, RGB(203, 213, 225));
-            HGDIOBJ oldCapPen = SelectObject(memDC, hCapPen);
-            HGDIOBJ oldCapBr = SelectObject(memDC, GetStockObject(NULL_BRUSH));
-            RoundRect(memDC, capX, capY, capX + capW, capY + capH, 16, 16);
-            SelectObject(memDC, oldCapPen);
-            SelectObject(memDC, oldCapBr);
-            DeleteObject(hCapPen);
-        }
-
-        // 3. 绘制居中时间数字
-        HFONT hFontTime = CreateFontW(
-            -(mw.m_previewFontSize + 2), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI"
-        );
-        HGDIOBJ oldTimeFont = SelectObject(memDC, hFontTime);
-        COLORREF timeCol = ParseHexColor(mw.m_previewTextColorHex);
-        SetTextColor(memDC, timeCol);
-        SetBkMode(memDC, TRANSPARENT);
-
-        std::wstring timeString;
-        if (mw.m_previewShowRealTime) {
-            auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-            tm localTm{};
-            localtime_s(&localTm, &now);
-            wchar_t buf[32];
-            swprintf_s(buf, L"%02d:%02d", localTm.tm_hour, localTm.tm_min);
-            timeString = buf;
-        } else {
-            timeString = L"25:00";
-        }
-
-        RECT timeRc{ capX, capY, capX + capW, capY + capH };
-        DrawTextW(memDC, timeString.c_str(), -1, &timeRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        SelectObject(memDC, oldTimeFont);
-        DeleteObject(hFontTime);
-
-        BitBlt(hdc, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
-        SelectObject(memDC, oldBmp);
-        DeleteObject(hBmp);
-        DeleteDC(memDC);
-
-        EndPaint(hWnd, &ps);
-        return 0;
-    }
-    return DefWindowProcW(hWnd, uMsg, wParam, lParam);
-}
-
 LRESULT CALLBACK ManagementWindow::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
     ManagementWindow* self = nullptr;
     if (uMsg == WM_NCCREATE) {
@@ -1707,7 +1089,7 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
 
         // 2. 顶部左侧品牌文字 "⏱ 言律时钟" + "控制中心" 标签
         SetBkMode(memDC, TRANSPARENT);
-        SelectObject(memDC, m_hFontBold);
+        SelectObject(memDC, m_hFontBold.get());
         SetTextColor(memDC, RGB(15, 23, 42)); // Slate-900
         RECT rcBrand = { 20, 14, 110, 38 };
         DrawTextW(memDC, L"⏱ 言律时钟", -1, &rcBrand, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -1723,7 +1105,7 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
         DeleteObject(hTagBr);
         DeleteObject(hTagPen);
 
-        SelectObject(memDC, m_hFontSub);
+        SelectObject(memDC, m_hFontSub.get());
         SetTextColor(memDC, RGB(100, 116, 139)); // Slate-500
         DrawTextW(memDC, L"控制中心", -1, &rcTag, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
@@ -1767,26 +1149,26 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
         break;
     }
     case WM_CTLCOLORDLG: {
-        return reinterpret_cast<INT_PTR>(m_hBrushBg);
+        return reinterpret_cast<INT_PTR>(m_hBrushBg.get());
     }
     case WM_CTLCOLORSTATIC: {
         HDC hdc = reinterpret_cast<HDC>(wParam);
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, RGB(30, 41, 59)); // Slate-800
-        return reinterpret_cast<INT_PTR>(m_hBrushCard);
+        return reinterpret_cast<INT_PTR>(m_hBrushCard.get());
     }
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX: {
         HDC hdc = reinterpret_cast<HDC>(wParam);
         SetTextColor(hdc, RGB(15, 23, 42)); // Slate-900
         SetBkColor(hdc, RGB(255, 255, 255));
-        return reinterpret_cast<INT_PTR>(m_hBrushInput);
+        return reinterpret_cast<INT_PTR>(m_hBrushInput.get());
     }
     case WM_CTLCOLORBTN: {
         HDC hdc = reinterpret_cast<HDC>(wParam);
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, RGB(30, 41, 59));
-        return reinterpret_cast<INT_PTR>(m_hBrushCard);
+        return reinterpret_cast<INT_PTR>(m_hBrushCard.get());
     }
     case WM_HSCROLL: {
         // 透明度滑块变动
@@ -1816,7 +1198,7 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
             }
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, RGB(100, 116, 139));
-            SelectObject(hdc, m_hFont);
+            SelectObject(hdc, m_hFont.get());
             DrawTextW(hdc, L"—", -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             return TRUE;
         } else if (id == ID_BTN_WIN_CLOSE) {
@@ -1828,7 +1210,7 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
             }
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, isDown ? RGB(255, 255, 255) : RGB(100, 116, 139));
-            SelectObject(hdc, m_hFont);
+            SelectObject(hdc, m_hFont.get());
             DrawTextW(hdc, L"✕", -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             return TRUE;
         } else if (id == ID_TAB_STATS || id == ID_TAB_RECORDS || id == ID_TAB_SETTINGS) {
@@ -1854,7 +1236,7 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
 
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, isActive ? RGB(65, 100, 222) : RGB(100, 116, 139));
-            SelectObject(hdc, isActive ? m_hFontBold : m_hFont);
+            SelectObject(hdc, isActive ? m_hFontBold.get() : m_hFont.get());
             DrawTextW(hdc, title, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             return TRUE;
         } else if (id == ID_LIST_CATEGORIES) {
@@ -1879,12 +1261,12 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
 
             SetBkMode(hdc, TRANSPARENT);
             if (dis->itemID == 0) { // 未分类
-                SelectObject(hdc, m_hFontBold);
+                SelectObject(hdc, m_hFontBold.get());
                 SetTextColor(hdc, isSel ? RGB(65, 100, 222) : RGB(15, 23, 42));
                 RECT rcName = { rc.left + 12, rc.top, rc.left + 72, rc.bottom };
                 DrawTextW(hdc, itemText, -1, &rcName, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-                SelectObject(hdc, m_hFontSub);
+                SelectObject(hdc, m_hFontSub.get());
                 SetTextColor(hdc, RGB(100, 116, 139));
                 RECT rcDef = { rc.left + 76, rc.top, rc.left + 150, rc.bottom };
                 DrawTextW(hdc, L"默认类别", -1, &rcDef, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -1893,7 +1275,7 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
                 RECT rcLock = { rc.right - 80, rc.top, rc.right - 12, rc.bottom };
                 DrawTextW(hdc, L"不可删除", -1, &rcLock, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             } else {
-                SelectObject(hdc, m_hFont);
+                SelectObject(hdc, m_hFont.get());
                 SetTextColor(hdc, isSel ? RGB(65, 100, 222) : RGB(30, 41, 59));
                 RECT rcName = { rc.left + 12, rc.top, rc.right - 12, rc.bottom };
                 DrawTextW(hdc, itemText, -1, &rcName, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -1915,11 +1297,12 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
 
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, RGB(255, 255, 255));
-            SelectObject(hdc, m_hFontBold);
+            SelectObject(hdc, m_hFontBold.get());
             DrawTextW(hdc, L"保存并应用", -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             return TRUE;
         } else if (id == ID_BTN_CHANGE_CAT || id == ID_BTN_ADD_CAT || id == ID_BTN_RENAME_CAT || 
-                   id == ID_BTN_BROWSE_MEDIA || id == ID_BTN_CHECK_UPDATE || id == ID_BTN_OPEN_DATA_DIR) {
+                   id == ID_BTN_BROWSE_MEDIA || id == ID_BTN_CHECK_UPDATE || id == ID_BTN_OPEN_DATA_DIR ||
+                   id == ID_BTN_EXPORT_DATA || id == ID_BTN_IMPORT_MERGE) {
             bool isDown = (dis->itemState & ODS_SELECTED) != 0;
             COLORREF bgCol = isDown ? RGB(241, 245, 249) : RGB(255, 255, 255);
             COLORREF borderCol = isDown ? RGB(148, 163, 184) : RGB(226, 232, 240);
@@ -1937,7 +1320,7 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
             GetWindowTextW(dis->hwndItem, btnText, 64);
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, RGB(51, 65, 85));
-            SelectObject(hdc, m_hFont);
+            SelectObject(hdc, m_hFont.get());
             DrawTextW(hdc, btnText, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             return TRUE;
         } else if (id == ID_BTN_DELETE_RECORD || id == ID_BTN_DELETE_CAT) {
@@ -1962,7 +1345,7 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
             GetWindowTextW(dis->hwndItem, btnText, 64);
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, textCol);
-            SelectObject(hdc, m_hFont);
+            SelectObject(hdc, m_hFont.get());
             DrawTextW(hdc, btnText, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             return TRUE;
         }
@@ -2033,6 +1416,12 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
                     EnableWindow(m_hBtnDeleteCat, TRUE);
                 }
             }
+            return 0;
+        } else if (id == ID_BTN_EXPORT_DATA) {
+            OnExportData();
+            return 0;
+        } else if (id == ID_BTN_IMPORT_MERGE) {
+            OnImportMerge();
             return 0;
         } else if (id == ID_BTN_CHANGE_CAT) {
             OnChangeRecordCategory();

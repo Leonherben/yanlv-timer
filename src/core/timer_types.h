@@ -78,6 +78,20 @@ struct CategoryStatistics {
     int64_t totalCount = 0;
 };
 
+// 每日专注统计项
+struct DailyStatistics {
+    std::string dateStr; // "YYYY-MM-DD"
+    int64_t totalDurationSeconds = 0;
+    int64_t totalCount = 0;
+};
+
+// 数据导出/导入合并汇总
+struct SyncSummary {
+    int categoriesAdded = 0;
+    int recordsAdded = 0;
+    int recordsSkipped = 0;
+};
+
 // 应用配置
 struct AppConfig {
     BreakMode breakMode = BreakMode::Remind;

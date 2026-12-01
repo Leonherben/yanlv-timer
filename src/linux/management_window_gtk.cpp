@@ -3,6 +3,7 @@
 #include "src/linux/gtk_utils.h"
 #include "src/db/repository.h"
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 
 namespace yanlv {
@@ -125,6 +126,19 @@ GtkWidget* ManagementWindowGtk::BuildStatsPage() {
     makeStatCard("今日专注", &m_lblToday);
     makeStatCard("累计专注", &m_lblTotal);
 
+    GtkWidget* chartCard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_style_context_add_class(gtk_widget_get_style_context(chartCard), "yanlv-card");
+    GtkWidget* chartHdr = gtk_label_new("近 7 日专注趋势（分钟）");
+    gtk_style_context_add_class(gtk_widget_get_style_context(chartHdr), "yanlv-muted");
+    gtk_label_set_xalign(GTK_LABEL(chartHdr), 0.0f);
+    gtk_box_pack_start(GTK_BOX(chartCard), chartHdr, FALSE, FALSE, 0);
+
+    m_statsChartCanvas = gtk_drawing_area_new();
+    gtk_widget_set_size_request(m_statsChartCanvas, -1, 146);
+    g_signal_connect(m_statsChartCanvas, "draw", G_CALLBACK(OnStatsChartDraw), this);
+    gtk_box_pack_start(GTK_BOX(chartCard), m_statsChartCanvas, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), chartCard, FALSE, FALSE, 0);
+
     m_storeCatStats = gtk_list_store_new(3, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
     GtkWidget* tree = CreateTreeWithColumns(m_storeCatStats, {
         {"专注分类", 240}, {"专注时长", 220}, {"完成次数", 140}
@@ -157,6 +171,18 @@ GtkWidget* ManagementWindowGtk::BuildRecordsPage() {
         self->RefreshRecords();
     }), this);
     gtk_box_pack_start(GTK_BOX(toolbar), m_comboFilter, FALSE, FALSE, 0);
+
+    GtkWidget* btnExport = gtk_button_new_with_label("导出 JSON");
+    g_signal_connect(btnExport, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        static_cast<ManagementWindowGtk*>(d)->OnExportData();
+    }), this);
+    gtk_box_pack_start(GTK_BOX(toolbar), btnExport, FALSE, FALSE, 0);
+
+    GtkWidget* btnImport = gtk_button_new_with_label("导入合并");
+    g_signal_connect(btnImport, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        static_cast<ManagementWindowGtk*>(d)->OnImportMerge();
+    }), this);
+    gtk_box_pack_start(GTK_BOX(toolbar), btnImport, FALSE, FALSE, 0);
 
     GtkWidget* btnDelete = gtk_button_new_with_label("删除选定记录");
     gtk_style_context_add_class(gtk_widget_get_style_context(btnDelete), "destructive-action");
@@ -381,6 +407,10 @@ void ManagementWindowGtk::RefreshAll() {
 void ManagementWindowGtk::RefreshStats() {
     StudyStatistics stats = Repository::Instance().GetOverallStatistics();
     auto catStats = Repository::Instance().GetCategoryStatistics();
+    m_cachedDailyStats = Repository::Instance().GetDailyStatistics(7);
+    if (m_statsChartCanvas) {
+        gtk_widget_queue_draw(m_statsChartCanvas);
+    }
 
     std::string todayStr = "今日专注：" + FormatDurationUtf8(stats.todayDurationSeconds)
                          + " (" + std::to_string(stats.todayCount) + "次)";
@@ -560,6 +590,92 @@ void ManagementWindowGtk::OnDeleteRecord() {
     }
 }
 
+void ManagementWindowGtk::OnExportData() {
+    GtkWidget* dlg = gtk_file_chooser_dialog_new(
+        "导出专注记录与分类数据 (JSON)",
+        GTK_WINDOW(m_window),
+        GTK_FILE_CHOOSER_ACTION_SAVE,
+        "取消", GTK_RESPONSE_CANCEL,
+        "导出", GTK_RESPONSE_ACCEPT,
+        nullptr
+    );
+    gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dlg), TRUE);
+    gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dlg), "yanlv_records.json");
+
+    GtkFileFilter* filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(filter, "JSON 备份文件 (*.json)");
+    gtk_file_filter_add_pattern(filter, "*.json");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dlg), filter);
+
+    std::string chosenPath;
+    if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+        char* fname = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
+        if (fname) {
+            chosenPath = fname;
+            g_free(fname);
+        }
+    }
+    gtk_widget_destroy(dlg);
+    if (chosenPath.empty()) return;
+
+    if (Repository::Instance().ExportRecordsToJson(utils::Utf8ToWide(chosenPath))) {
+        ShowMessageBox(GTK_WINDOW(m_window), GTK_MESSAGE_INFO, GTK_BUTTONS_OK,
+                       "导出成功", "已成功导出专注记录与分类数据到 JSON 文件！");
+    } else {
+        ShowMessageBox(GTK_WINDOW(m_window), GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
+                       "导出失败", "无法写入目标 JSON 文件，请检查目录权限。");
+    }
+}
+
+void ManagementWindowGtk::OnImportMerge() {
+    GtkWidget* dlg = gtk_file_chooser_dialog_new(
+        "导入并合并专注记录 (JSON / SQLite DB)",
+        GTK_WINDOW(m_window),
+        GTK_FILE_CHOOSER_ACTION_OPEN,
+        "取消", GTK_RESPONSE_CANCEL,
+        "导入合并", GTK_RESPONSE_ACCEPT,
+        nullptr
+    );
+
+    GtkFileFilter* filterAllSupported = gtk_file_filter_new();
+    gtk_file_filter_set_name(filterAllSupported, "支持的数据文件 (*.json, *.db, *.sqlite)");
+    gtk_file_filter_add_pattern(filterAllSupported, "*.json");
+    gtk_file_filter_add_pattern(filterAllSupported, "*.db");
+    gtk_file_filter_add_pattern(filterAllSupported, "*.sqlite");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dlg), filterAllSupported);
+
+    GtkFileFilter* filterAny = gtk_file_filter_new();
+    gtk_file_filter_set_name(filterAny, "所有文件");
+    gtk_file_filter_add_pattern(filterAny, "*");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dlg), filterAny);
+
+    std::string chosenPath;
+    if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+        char* fname = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
+        if (fname) {
+            chosenPath = fname;
+            g_free(fname);
+        }
+    }
+    gtk_widget_destroy(dlg);
+    if (chosenPath.empty()) return;
+
+    SyncSummary summary;
+    if (Repository::Instance().ImportAndMergeFromFile(utils::Utf8ToWide(chosenPath), summary)) {
+        RefreshAll();
+        std::ostringstream msg;
+        msg << "导入与合并完成：\n\n"
+            << "• 新增专注分类：" << summary.categoriesAdded << " 个\n"
+            << "• 合并导入记录：" << summary.recordsAdded << " 条\n"
+            << "• 自动去重跳过：" << summary.recordsSkipped << " 条";
+        ShowMessageBox(GTK_WINDOW(m_window), GTK_MESSAGE_INFO, GTK_BUTTONS_OK,
+                       "导入合并成功", msg.str());
+    } else {
+        ShowMessageBox(GTK_WINDOW(m_window), GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
+                       "导入失败", "不支持的文件格式或文件已损坏。");
+    }
+}
+
 void ManagementWindowGtk::OnAddCategory() {
     std::string raw = gtk_entry_get_text(GTK_ENTRY(m_entryNewCat));
     size_t first = raw.find_first_not_of(" \t\r\n");
@@ -679,6 +795,107 @@ void ManagementWindowGtk::MarkDirty() {
             gtk_widget_queue_draw(m_previewCanvas);
         }
     }
+}
+
+gboolean ManagementWindowGtk::OnStatsChartDraw(GtkWidget* widget, cairo_t* cr, gpointer userData) {
+    auto* self = static_cast<ManagementWindowGtk*>(userData);
+    GtkAllocation alloc{};
+    gtk_widget_get_allocation(widget, &alloc);
+    const double w = static_cast<double>(alloc.width);
+    const double h = static_cast<double>(alloc.height);
+    if (w <= 20.0 || h <= 20.0) return FALSE;
+
+    CairoRoundedRect(cr, 0.5, 0.5, w - 1.0, h - 1.0, 10.0);
+    cairo_set_source_rgb(cr, 0.973, 0.980, 0.988); // #F8FAFC
+    cairo_fill_preserve(cr);
+    cairo_set_source_rgb(cr, 0.886, 0.910, 0.941); // #E2E8F0
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+
+    const auto& daily = self->m_cachedDailyStats;
+    const double leftPad = 18.0;
+    const double rightPad = 18.0;
+    const double topPad = 24.0;
+    const double bottomPad = 24.0;
+    const double chartW = w - leftPad - rightPad;
+    const double chartH = h - topPad - bottomPad;
+    const double baseLineY = topPad + chartH;
+
+    // 水平参照辅助线
+    cairo_set_line_width(cr, 1.0);
+    for (int g = 0; g <= 2; ++g) {
+        double gy = topPad + chartH * (static_cast<double>(g) / 2.0);
+        cairo_set_source_rgb(cr, 0.886, 0.910, 0.941);
+        cairo_move_to(cr, leftPad, gy);
+        cairo_line_to(cr, w - rightPad, gy);
+        cairo_stroke(cr);
+    }
+
+    int64_t maxSec = 60;
+    for (const auto& d : daily) {
+        if (d.totalDurationSeconds > maxSec) maxSec = d.totalDurationSeconds;
+    }
+
+    PangoFontPtr labelFont(pango_font_description_new());
+    pango_font_description_set_family(labelFont.get(), "Sans");
+    pango_font_description_set_absolute_size(labelFont.get(), 10.5 * PANGO_SCALE);
+
+    PangoFontPtr valFont(pango_font_description_new());
+    pango_font_description_set_family(valFont.get(), "Sans");
+    pango_font_description_set_weight(valFont.get(), PANGO_WEIGHT_BOLD);
+    pango_font_description_set_absolute_size(valFont.get(), 10.0 * PANGO_SCALE);
+
+    const size_t n = daily.empty() ? 7 : daily.size();
+    const double slotW = chartW / static_cast<double>(n);
+    const double barW = std::clamp(slotW * 0.42, 16.0, 36.0);
+
+    for (size_t i = 0; i < daily.size(); ++i) {
+        const auto& d = daily[i];
+        const double cx = leftPad + slotW * (static_cast<double>(i) + 0.5);
+        const double ratio = static_cast<double>(d.totalDurationSeconds) / static_cast<double>(maxSec);
+        const double barH = (d.totalDurationSeconds > 0)
+            ? (std::max)(4.0, ratio * (chartH - 6.0))
+            : 2.0;
+        const double bx = cx - barW * 0.5;
+        const double by = baseLineY - barH;
+
+        CairoRoundedRect(cr, bx, by, barW, barH, 4.0);
+        if (d.totalDurationSeconds > 0) {
+            cairo_set_source_rgb(cr, 0.255, 0.392, 0.871); // #4164DE
+        } else {
+            cairo_set_source_rgb(cr, 0.800, 0.835, 0.882); // #CBD5E1
+        }
+        cairo_fill(cr);
+
+        // 柱顶分钟数标签
+        int64_t mins = d.totalDurationSeconds / 60;
+        std::string valText = (d.totalDurationSeconds > 0 && mins == 0)
+            ? "<1m"
+            : (mins > 0 ? std::to_string(mins) + "m" : "0");
+        GObjPtr<PangoLayout> vLay(pango_cairo_create_layout(cr));
+        pango_layout_set_font_description(vLay.get(), valFont.get());
+        pango_layout_set_text(vLay.get(), valText.c_str(), -1);
+        int vw = 0, vh = 0;
+        pango_layout_get_pixel_size(vLay.get(), &vw, &vh);
+        cairo_set_source_rgb(cr, d.totalDurationSeconds > 0 ? 0.118 : 0.580,
+                             d.totalDurationSeconds > 0 ? 0.161 : 0.639,
+                             d.totalDurationSeconds > 0 ? 0.231 : 0.722);
+        cairo_move_to(cr, cx - vw * 0.5, (std::max)(2.0, by - vh - 2.0));
+        pango_cairo_show_layout(cr, vLay.get());
+
+        // 底部日期标签 (MM-DD)
+        std::string dateLbl = d.dateStr.size() >= 10 ? d.dateStr.substr(5, 5) : d.dateStr;
+        GObjPtr<PangoLayout> dLay(pango_cairo_create_layout(cr));
+        pango_layout_set_font_description(dLay.get(), labelFont.get());
+        pango_layout_set_text(dLay.get(), dateLbl.c_str(), -1);
+        int dw = 0, dh = 0;
+        pango_layout_get_pixel_size(dLay.get(), &dw, &dh);
+        cairo_set_source_rgb(cr, 0.392, 0.455, 0.545); // #64748B
+        cairo_move_to(cr, cx - dw * 0.5, baseLineY + 4.0);
+        pango_cairo_show_layout(cr, dLay.get());
+    }
+
+    return FALSE;
 }
 
 gboolean ManagementWindowGtk::OnPreviewDraw(GtkWidget* widget, cairo_t* cr, gpointer userData) {

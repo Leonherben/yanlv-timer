@@ -11,6 +11,7 @@
 #include "src/linux/break_fullscreen_gtk.h"
 #include "src/linux/tray_icon_gtk.h"
 #include "src/linux/power_listener_linux.h"
+#include "src/linux/hotkey_linux.h"
 
 #include <gtk/gtk.h>
 #include <glib-unix.h>
@@ -27,6 +28,15 @@ namespace {
 bool g_breakPromptOpen = false;
 std::atomic<bool> g_updateChecking{false};
 guint g_tickTimerId = 0;
+GApplication* g_app = nullptr;
+
+void SendLinuxNotification(const char* id, const char* title, const char* body) {
+    if (!g_app) return;
+    GObjPtr<GNotification> notif(g_notification_new(title));
+    g_notification_set_body(notif.get(), body);
+    g_notification_set_priority(notif.get(), G_NOTIFICATION_PRIORITY_HIGH);
+    g_application_send_notification(g_app, id, notif.get());
+}
 
 class LinuxPlatformHost final : public IPlatformHost {
 public:
@@ -65,6 +75,11 @@ public:
     void RequestBreakPromptAsync() override {
         g_idle_add(+[](gpointer) -> gboolean {
             if (!g_breakPromptOpen && TimerEngine::Instance().GetState() == TimerState::BreakPending) {
+                SendLinuxNotification(
+                    "yanlv-break-prompt",
+                    "言律时钟 - 专注完成",
+                    "本轮专注已达计划时长，请注意休息！"
+                );
                 g_breakPromptOpen = true;
                 GtkWidget* dlg = gtk_message_dialog_new(
                     nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_YES_NO,
@@ -84,6 +99,11 @@ public:
         auto& clk = FloatingClockGtk::Instance();
         clk.Show();
         clk.UpdateDisplay(defaultDurationSeconds, TimerState::Idle);
+        SendLinuxNotification(
+            "yanlv-break-finished",
+            "言律时钟 - 休息结束",
+            "休息时间结束，可以开始下一轮专注了。"
+        );
     }
 };
 
@@ -167,14 +187,17 @@ void QuitApplication(GtkApplication* app) {
     QuickStartGtk::Instance().Destroy();
     ManagementWindowGtk::Instance().Destroy();
     clock.Destroy();
+    HotkeyListenerLinux::Instance().Shutdown();
     TrayIconGtk::Instance().Shutdown();
     PowerListenerLinux::Instance().Shutdown();
     Repository::Instance().Close();
 
+    g_app = nullptr;
     g_application_quit(G_APPLICATION(app));
 }
 
 void OnAppStartup(GtkApplication* app, gpointer /*userData*/) {
+    g_app = G_APPLICATION(app);
     ApplyModernGtkTheme();
 
     std::string dataDir = GetLinuxDataDirUtf8();
@@ -233,6 +256,19 @@ void OnAppStartup(GtkApplication* app, gpointer /*userData*/) {
     trayCb.onCheckUpdate = []() { CheckUpdatesAsyncLinux(nullptr); };
     trayCb.onQuit = [app]() { QuitApplication(app); };
     TrayIconGtk::Instance().Initialize(trayCb);
+
+    HotkeyListenerLinux::Instance().Initialize(
+        [&]() { FloatingClockGtk::Instance().ToggleVisibility(); },
+        [&]() {
+            auto& eng = TimerEngine::Instance();
+            TimerState st = eng.GetState();
+            if (st == TimerState::Studying && eng.Pause()) {
+                SendLinuxNotification("yanlv-hotkey-pause", "言律时钟", "专注已暂停（Ctrl+Alt+P 恢复）");
+            } else if (st == TimerState::Paused && eng.Resume()) {
+                SendLinuxNotification("yanlv-hotkey-pause", "言律时钟", "专注已恢复");
+            }
+        }
+    );
 
     g_controller.Initialize(&g_linuxHost, config);
 

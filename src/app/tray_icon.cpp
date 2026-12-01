@@ -48,4 +48,15 @@ void TrayIcon::UpdateTooltip(const std::wstring& tooltip) {
     Shell_NotifyIconW(NIM_MODIFY, &m_nid);
 }
 
+void TrayIcon::ShowNotification(const std::wstring& title, const std::wstring& message) {
+    if (!m_installed) return;
+
+    NOTIFYICONDATAW nid = m_nid;
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
+    wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
+    wcsncpy_s(nid.szInfo, message.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
 } // namespace yanlv

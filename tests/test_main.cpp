@@ -344,15 +344,18 @@ bool TestConfigPersistenceAndClockPosition() {
 bool TestUpdaterLogic() {
     std::cout << "[RUN] Testing Updater Version Comparison and JSON Parsing..." << std::endl;
 
-    TEST_ASSERT(std::wstring(yanlv::Updater::GetCurrentVersion()) == L"v1.1.0", "Current version should match v1.1.0");
+    TEST_ASSERT(std::wstring(yanlv::Updater::GetCurrentVersion()) == L"v1.2.0", "Current version should match v1.2.0");
 
     // 1. 版本对比测试
     bool hasUpdate = false;
     TEST_ASSERT(yanlv::Updater::CompareVersions("v1.0.0", "v1.0.0", hasUpdate), "Compare same version failed");
     TEST_ASSERT(!hasUpdate, "Same version should have no update");
 
-    TEST_ASSERT(yanlv::Updater::CompareVersions("v1.1.0", "v1.1.0", hasUpdate), "Compare v1.1.0 same version failed");
-    TEST_ASSERT(!hasUpdate, "v1.1.0 vs v1.1.0 must not report update");
+    TEST_ASSERT(yanlv::Updater::CompareVersions("v1.2.0", "v1.2.0", hasUpdate), "Compare v1.2.0 same version failed");
+    TEST_ASSERT(!hasUpdate, "v1.2.0 vs v1.2.0 must not report update");
+
+    TEST_ASSERT(yanlv::Updater::CompareVersions("v1.1.0", "v1.2.0", hasUpdate), "Compare v1.1.0 to v1.2.0 failed");
+    TEST_ASSERT(hasUpdate, "v1.2.0 should trigger update from v1.1.0");
 
     TEST_ASSERT(yanlv::Updater::CompareVersions("v1.0.0", "v1.0.1", hasUpdate), "Compare patch version failed");
     TEST_ASSERT(hasUpdate, "v1.0.1 should trigger update from v1.0.0");
@@ -415,6 +418,68 @@ bool TestPlatformUtils() {
     return true;
 }
 
+bool TestDailyStatsAndCrossMachineSync() {
+    std::cout << "[RUN] Testing Daily Statistics and JSON/DB Export & Merge Sync..." << std::endl;
+    for (const char* f : {"test_sync_src.db", "test_sync_dst.db", "test_sync_export.json"}) {
+        if (fs::exists(f)) fs::remove(f);
+    }
+
+    auto& repo = yanlv::Repository::Instance();
+    TEST_ASSERT(repo.Initialize(L"test_sync_src.db"), "Failed to init src db");
+
+    int64_t catCpp = repo.AddCategory(L"C++ 工程");
+    TEST_ASSERT(catCpp > 1, "Failed to add C++ category");
+
+    int64_t nowTs = static_cast<int64_t>(std::time(nullptr));
+    yanlv::StudyRecord r1;
+    r1.categoryId = catCpp;
+    r1.startTime = nowTs - 1500;
+    r1.endTime = nowTs;
+    r1.plannedDuration = 1500;
+    r1.actualDuration = 1500;
+    r1.finishType = yanlv::FinishType::Normal;
+    TEST_ASSERT(repo.AddRecord(r1) > 0, "Failed to add today record");
+
+    yanlv::StudyRecord r2;
+    r2.categoryId = 1;
+    r2.startTime = nowTs - 86400 - 600; // 昨天
+    r2.endTime = nowTs - 86400;
+    r2.plannedDuration = 1500;
+    r2.actualDuration = 600;
+    r2.finishType = yanlv::FinishType::Aborted;
+    TEST_ASSERT(repo.AddRecord(r2) > 0, "Failed to add yesterday record");
+
+    auto daily = repo.GetDailyStatistics(7);
+    TEST_ASSERT(daily.size() == 7, "Daily stats should return 7 days");
+    TEST_ASSERT(daily[6].totalDurationSeconds == 1500 && daily[6].totalCount == 1, "Today daily stats mismatch");
+    TEST_ASSERT(daily[5].totalDurationSeconds == 600 && daily[5].totalCount == 1, "Yesterday daily stats mismatch");
+
+    TEST_ASSERT(repo.ExportRecordsToJson(L"test_sync_export.json"), "ExportRecordsToJson failed");
+    repo.Close();
+
+    // 目标数据库先初始化并导入 JSON
+    TEST_ASSERT(repo.Initialize(L"test_sync_dst.db"), "Failed to init dst db");
+    yanlv::SyncSummary sumJson;
+    TEST_ASSERT(repo.ImportAndMergeFromFile(L"test_sync_export.json", sumJson), "Import JSON failed");
+    TEST_ASSERT(sumJson.categoriesAdded == 1, "Should add 1 category from JSON");
+    TEST_ASSERT(sumJson.recordsAdded == 2, "Should add 2 records from JSON");
+    TEST_ASSERT(sumJson.recordsSkipped == 0, "Should skip 0 on fresh import");
+
+    // 重复导入同一个 .db 文件，验证 100% 去重
+    yanlv::SyncSummary sumDbDup;
+    TEST_ASSERT(repo.ImportAndMergeFromFile(L"test_sync_src.db", sumDbDup), "Import SQLite DB failed");
+    TEST_ASSERT(sumDbDup.categoriesAdded == 0, "Duplicate DB import should add 0 categories");
+    TEST_ASSERT(sumDbDup.recordsAdded == 0, "Duplicate DB import should add 0 records");
+    TEST_ASSERT(sumDbDup.recordsSkipped == 2, "Duplicate DB import should skip 2 records");
+
+    repo.Close();
+    for (const char* f : {"test_sync_src.db", "test_sync_dst.db", "test_sync_export.json"}) {
+        if (fs::exists(f)) fs::remove(f);
+    }
+    std::cout << "[PASS] Daily Statistics and JSON/DB Export & Merge Sync passed!" << std::endl;
+    return true;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << "   言律时钟 (Yanlv-timer) 本地核心测试   " << std::endl;
@@ -427,9 +492,10 @@ int main() {
     if (!TestTimerEngineLifecycle()) return 1;
     if (!TestConfigPersistenceAndClockPosition()) return 1;
     if (!TestUpdaterLogic()) return 1;
+    if (!TestDailyStatsAndCrossMachineSync()) return 1;
 
     std::cout << "========================================" << std::endl;
-    std::cout << "   ALL TESTS PASSED SUCCESSFULLY! (7/7) " << std::endl;
+    std::cout << "   ALL TESTS PASSED SUCCESSFULLY! (8/8) " << std::endl;
     std::cout << "========================================" << std::endl;
     return 0;
 }

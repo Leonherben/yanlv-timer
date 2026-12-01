@@ -25,6 +25,11 @@ const wchar_t* const SINGLE_INSTANCE_MUTEX = L"Global\\YanlvTimer_SingleInstance
 const wchar_t* const HIDDEN_MSG_WINDOW_CLASS = L"YanlvMessageWindowClass";
 constexpr UINT WM_TRAY_CALLBACK = WM_USER + 101;
 constexpr UINT WM_APP_BREAK_PROMPT = WM_APP + 1;
+constexpr int HOTKEY_TOGGLE_CLOCK = 1;
+constexpr int HOTKEY_TOGGLE_PAUSE = 2;
+#ifndef MOD_NOREPEAT
+#define MOD_NOREPEAT 0x4000
+#endif
 constexpr UINT_PTR TIMER_ID_ENGINE_TICK = 1001;
 bool g_breakPromptOpen = false;
 
@@ -58,6 +63,21 @@ LRESULT CALLBACK MessageWindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
     case WM_TIMER: {
         if (wParam == TIMER_ID_ENGINE_TICK) {
             TimerEngine::Instance().Update();
+        }
+        return 0;
+    }
+    case WM_HOTKEY: {
+        int hkId = static_cast<int>(wParam);
+        if (hkId == HOTKEY_TOGGLE_CLOCK) {
+            FloatingClock::Instance().ToggleVisibility();
+        } else if (hkId == HOTKEY_TOGGLE_PAUSE) {
+            auto& engine = TimerEngine::Instance();
+            TimerState st = engine.GetState();
+            if (st == TimerState::Studying && engine.Pause()) {
+                TrayIcon::Instance().ShowNotification(L"言律时钟", L"专注已暂停（Ctrl+Alt+P 恢复）");
+            } else if (st == TimerState::Paused && engine.Resume()) {
+                TrayIcon::Instance().ShowNotification(L"言律时钟", L"专注已恢复");
+            }
         }
         return 0;
     }
@@ -229,8 +249,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
         }
     }
 
-    // 6. 初始化系统托盘
+    // 6. 初始化系统托盘与全局快捷键 (Ctrl+Alt+Y 显示/隐藏悬浮时钟，Ctrl+Alt+P 暂停/恢复专注)
     yanlv::TrayIcon::Instance().Initialize(hMsgWnd, yanlv::WM_TRAY_CALLBACK);
+    RegisterHotKey(hMsgWnd, yanlv::HOTKEY_TOGGLE_CLOCK, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Y');
+    RegisterHotKey(hMsgWnd, yanlv::HOTKEY_TOGGLE_PAUSE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'P');
 
     // 7. 创建悬浮时钟
     auto& clock = yanlv::FloatingClock::Instance();
@@ -279,11 +301,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
             yanlv::BreakFullscreen::Instance().CloseBreak();
         }
         void RequestBreakPromptAsync() override {
+            yanlv::TrayIcon::Instance().ShowNotification(
+                L"言律时钟 - 专注完成",
+                L"本轮专注已达计划时长，请注意休息！"
+            );
             PostMessageW(m_msgWnd, yanlv::WM_APP_BREAK_PROMPT, 0, 0);
         }
         void ShowClockAfterBreak(int64_t defaultDurationSeconds) override {
             m_clock.Show();
             m_clock.UpdateDisplay(defaultDurationSeconds, yanlv::TimerState::Idle);
+            yanlv::TrayIcon::Instance().ShowNotification(
+                L"言律时钟 - 休息结束",
+                L"休息时间结束，可以开始下一轮专注了。"
+            );
         }
 
     private:
@@ -313,6 +343,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
     yanlv::Repository::Instance().SaveClockPosition(saveX, saveY, clock.IsAlwaysOnTop());
 
     // 14. 资源清理
+    UnregisterHotKey(hMsgWnd, yanlv::HOTKEY_TOGGLE_CLOCK);
+    UnregisterHotKey(hMsgWnd, yanlv::HOTKEY_TOGGLE_PAUSE);
     yanlv::TrayIcon::Instance().Remove();
     yanlv::Repository::Instance().Close();
     CoUninitialize();

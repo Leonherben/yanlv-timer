@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include "src/core/timer_types.h"
+#include "src/utils/win_raii.h"
 #include <vector>
 #include <string>
 
@@ -19,14 +20,20 @@ public:
     bool IsVisible() const;
 
     void RefreshAll();
-    HBRUSH GetMediaPathBrush() const { return m_hBrushMediaPath; }
+    HBRUSH GetMediaPathBrush() const { return m_hBrushMediaPath.get(); }
+    HFONT GetFont() const { return m_hFont.get(); }
+    HFONT GetFontBold() const { return m_hFontBold.get(); }
+    HFONT GetFontSub() const { return m_hFontSub.get(); }
+    HFONT GetFontSection() const { return m_hFontSection.get(); }
+    HFONT GetFontTitle() const { return m_hFontTitle.get(); }
+    const std::vector<DailyStatistics>& GetCachedDailyStats() const { return m_cachedDailyStats; }
 
     // 绘制与状态公开字段（供自定义子窗口过程访问）
-    HFONT m_hFont = nullptr;         // 14px 正文
-    HFONT m_hFontBold = nullptr;     // 14px 粗体
-    HFONT m_hFontSub = nullptr;      // 12px 辅助说明
-    HFONT m_hFontSection = nullptr;  // 16px 分组标题粗体
-    HFONT m_hFontTitle = nullptr;    // 22px 页面标题粗体
+    win_utils::GdiFontPtr m_hFont;         // 14px 正文
+    win_utils::GdiFontPtr m_hFontBold;     // 14px 粗体
+    win_utils::GdiFontPtr m_hFontSub;      // 12px 辅助说明
+    win_utils::GdiFontPtr m_hFontSection;  // 16px 分组标题粗体
+    win_utils::GdiFontPtr m_hFontTitle;    // 22px 页面标题粗体
     int m_previewOpacity = 85;
     int m_previewFontSize = 22;
     std::string m_previewTextColorHex = "#0F172A";
@@ -41,6 +48,7 @@ private:
 
     static LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
     static LRESULT CALLBACK ClockPreviewProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
+    static LRESULT CALLBACK StatsChartProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 
     void CreateModernTabs(HWND hWnd);
@@ -55,6 +63,8 @@ private:
 
     void OnChangeRecordCategory();
     void OnDeleteRecord();
+    void OnExportData();
+    void OnImportMerge();
     void OnAddCategory();
     void OnRenameCategory();
     void OnDeleteCategory();
@@ -67,14 +77,14 @@ private:
 
     HWND m_hWnd = nullptr;
 
-    HBRUSH m_hBrushBg = nullptr;       // #F5F6F8 浅灰背景
-    HBRUSH m_hBrushCard = nullptr;     // #FFFFFF 纯白卡片
-    HBRUSH m_hBrushInput = nullptr;    // #FFFFFF 输入框背景
-    HBRUSH m_hBrushAccent = nullptr;   // #4164DE 皇家蓝强调色
-    HBRUSH m_hBrushBorder = nullptr;   // #E2E8F0 边框
-    HBRUSH m_hBrushCardSub = nullptr;  // #F1F5F9 辅助浅灰底
-    HBRUSH m_hBrushMediaPath = nullptr;// #F8FAFC 媒体路径文本框底
-    HPEN m_hPenBorder = nullptr;
+    win_utils::GdiBrushPtr m_hBrushBg;        // #F5F6F8 浅灰背景
+    win_utils::GdiBrushPtr m_hBrushCard;      // #FFFFFF 纯白卡片
+    win_utils::GdiBrushPtr m_hBrushInput;     // #FFFFFF 输入框背景
+    win_utils::GdiBrushPtr m_hBrushAccent;    // #4164DE 皇家蓝强调色
+    win_utils::GdiBrushPtr m_hBrushBorder;    // #E2E8F0 边框
+    win_utils::GdiBrushPtr m_hBrushCardSub;   // #F1F5F9 辅助浅灰底
+    win_utils::GdiBrushPtr m_hBrushMediaPath; // #F8FAFC 媒体路径文本框底
+    win_utils::GdiPenPtr m_hPenBorder;
 
     // 现代顶部切换标签与窗口控制
     HWND m_hBtnTabStats = nullptr;
@@ -98,6 +108,7 @@ private:
     // 统计看板控件
     HWND m_hStaticToday = nullptr;
     HWND m_hStaticTotal = nullptr;
+    HWND m_hStatsChartWnd = nullptr;
     HWND m_hListCatStats = nullptr;
 
     // 专注记录控件
@@ -105,20 +116,22 @@ private:
     HWND m_hListRecords = nullptr;
     HWND m_hBtnChangeCat = nullptr;
     HWND m_hBtnDeleteRecord = nullptr;
+    HWND m_hBtnExportData = nullptr;
+    HWND m_hBtnImportMerge = nullptr;
 
     // 设置页控件：1. 悬浮时钟与实时预览
-    HWND m_hSegIdleMode = nullptr;       // 待机显示分段切换：[当前时间 | 计划倒计时]
-    HWND m_hSliderOpacity = nullptr;     // 现代滑块
-    HWND m_hStaticOpacityVal = nullptr;  // 百分比数值
-    HWND m_hComboFontSize = nullptr;     // 时间大小下拉
-    HWND m_hComboTextColor = nullptr;    // 文字颜色下拉
-    HWND m_hClockPreviewWnd = nullptr;   // 实时外观预览控件
+    HWND m_hSegIdleMode = nullptr;
+    HWND m_hSliderOpacity = nullptr;
+    HWND m_hStaticOpacityVal = nullptr;
+    HWND m_hComboFontSize = nullptr;
+    HWND m_hComboTextColor = nullptr;
+    HWND m_hClockPreviewWnd = nullptr;
 
     // 设置页控件：2. 休息设置
-    HWND m_hSegBreakMode = nullptr;      // 专注结束行为分段切换：[自动全屏休息 | 先提醒我]
-    HWND m_hEditMediaPath = nullptr;     // 背景媒体文件名展示
-    HWND m_hBtnBrowseMedia = nullptr;    // 更换文件按钮
-    HWND m_hToggleVideoMuted = nullptr;  // 静音播放切换开关
+    HWND m_hSegBreakMode = nullptr;
+    HWND m_hEditMediaPath = nullptr;
+    HWND m_hBtnBrowseMedia = nullptr;
+    HWND m_hToggleVideoMuted = nullptr;
     HWND m_hTooltipMedia = nullptr;
     std::wstring m_fullMediaPath;
 
@@ -131,6 +144,7 @@ private:
 
     std::vector<Category> m_cachedCategories;
     std::vector<StudyRecord> m_cachedRecords;
+    std::vector<DailyStatistics> m_cachedDailyStats;
     int64_t m_selectedFilterCategoryId = 0;
     bool m_tooltipRegistered = false;
 };

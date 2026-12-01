@@ -15,6 +15,7 @@ public:
     void Remove();
 
     void UpdateTooltip(const std::wstring& tooltip);
+    void ShowNotification(const std::wstring& title, const std::wstring& message);
 
 private:
     TrayIcon();

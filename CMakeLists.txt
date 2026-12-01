@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(YanlvTimer VERSION 1.1.0 LANGUAGES C CXX)
+project(YanlvTimer VERSION 1.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -54,6 +54,7 @@ if(WIN32)
         src/ui/quick_start_popup.cpp
         src/ui/break_fullscreen.cpp
         src/ui/management_window.cpp
+        src/ui/management_controls.cpp
         src/ui/modern_menu.cpp
         src/app/tray_icon.cpp
         src/app/main.cpp
@@ -95,9 +96,13 @@ else()
     pkg_check_modules(MPV IMPORTED_TARGET mpv)
     pkg_check_modules(GIO IMPORTED_TARGET gio-2.0)
     pkg_check_modules(LIBCURL IMPORTED_TARGET libcurl)
+    pkg_check_modules(X11 IMPORTED_TARGET x11)
 
     if(LIBCURL_FOUND)
         add_compile_definitions(YANLV_HAS_CURL)
+    endif()
+    if(X11_FOUND)
+        add_compile_definitions(YANLV_HAS_X11)
     endif()
 
     option(BUILD_LINUX_GUI "Build Linux GTK3 desktop application" ON)
@@ -109,6 +114,7 @@ else()
             src/core/app_controller.cpp
             src/utils/updater.cpp
             src/linux/power_listener_linux.cpp
+            src/linux/hotkey_linux.cpp
             src/linux/tray_icon_gtk.cpp
             src/linux/floating_clock_gtk.cpp
             src/linux/quick_start_gtk.cpp
@@ -126,6 +132,9 @@ else()
         )
         if(LIBCURL_FOUND)
             target_link_libraries(YanlvTimer PRIVATE PkgConfig::LIBCURL)
+        endif()
+        if(X11_FOUND)
+            target_link_libraries(YanlvTimer PRIVATE PkgConfig::X11)
         endif()
 
         install(TARGETS YanlvTimer DESTINATION bin)

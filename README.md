@@ -1,84 +1,97 @@
-# 言律时钟 (Yanlv-timer)
+# Yanlv-timer (言律时钟)
 
 <p align="center">
-  <b>极简 · 轻量 · 可靠的 Windows 桌面学习与休息悬浮时钟</b>
+  <b>极简、轻量、可靠的跨平台桌面学习专注与护眼休息悬浮时钟</b>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-Windows%2010%2B-blue" alt="Platform">
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-blue" alt="Platform">
   <img src="https://img.shields.io/badge/Language-C%2B%2B17-00599C" alt="Language">
   <img src="https://img.shields.io/badge/License-MIT-green" alt="License">
-  <img src="https://img.shields.io/badge/Memory-%3C20MB-brightgreen" alt="Memory">
-  <img src="https://img.shields.io/badge/Binary-%3C5MB-orange" alt="Binary Size">
+  <img src="https://img.shields.io/badge/Version-v1.2.0-indigo" alt="Version">
 </p>
+
+[English](README_EN.md) | 简体中文
 
 ---
 
 ## 📖 项目简介
 
-**言律时钟 (Yanlv-timer)** 是一款专为高效专注与科学护眼打造的 Windows 桌面学习计时工具。灵感源自 Catime 的极简无边框悬浮体验，致力于在超低资源占用（常驻内存 < 20MB、CPU 接近 0%）的前提下，提供极其可靠的专注时间统计与 5 分钟沉浸式全屏休息。
-
-## ✨ 核心特性
-
-- 🕒 **极简悬浮倒计时**：无缝悬浮桌面，亚像素平滑渲染，支持自由拖动、单击暂停/继续、随心隐藏与重新呼出。
-- 🏷️ **多维度学习分类**：支持自定义学习类别（如“读论文”、“英语背诵”、“专业课”，内置“未分类”），每次专注前一键选择。
-- 📊 **严谨可靠的数据统计**：
-  - 基于高精度硬件单调时钟（`QueryPerformanceCounter`），无惧系统时间调整或界面卡顿。
-  - 精确记录计划时长、实际有效时长（排除暂停时间与关机时间）。
-  - 支持历史记录类别修正、无效记录删除与统计数据秒级联动同步。
-  - 15 秒心跳容灾机制，遇到异常断电、系统崩溃或睡眠挂起，下次启动自动恢复为中断记录，绝不丢数据。
-- 🌿 **5 分钟全屏护眼休息**：
-  - 支持“自动休息”与“提醒休息”两种模式。
-  - 学习结束后全屏展示静谧舒缓壁纸或本地导入的视频。
-  - 右上角轻量倒计时（05:00 → 00:00），按 `Esc` 可平滑切回桌面悬浮倒计时，按需跳过。
-  - 休息结束立即释放全部图形解码资源，杜绝内存膨胀。
-- 🪶 **极致轻量**：单文件绿色运行，零外部运行时依赖（免安装 VC++ 运行库），纯原生 Win32 + Direct2D + 内嵌 SQLite。
+**言律时钟 (Yanlv-timer)** 是一款专为深度学习专注和健康用眼休息打造的跨平台原生桌面工具（支持 **Windows** 与 **Linux**）。采用现代 C++17 编写，Windows 端基于 Win32 + Direct2D + Media Foundation，Linux 端基于 GTK3 + Cairo + Ayatana AppIndicator + libmpv + X11，内置 SQLite 引擎，追求极低内存占用、毫秒级高精度单调计时与跨设备记录同步体验。
 
 ---
 
-## 🛠️ 构建与编译
+## ✨ 核心特性
 
-### 前置要求
-- Windows 10 / 11 64位系统
-- 支持 C++17 的编译工具链（MSVC 或 MinGW-w64）
-- CMake 3.20+
+- 🕒 **极简透明桌面悬浮胶囊**：平滑字体渲染、自定义透明度/字号/配色，支持自由拖拽、左键单击暂停/恢复、左键双击快速开启专注、置顶与托盘隐藏。
+- ⌨️ **全局快捷键**：
+  - `Ctrl + Alt + Y`：随时全局显示或隐藏悬浮时钟
+  - `Ctrl + Alt + P`：快速暂停或恢复当前专注计时
+- 📊 **近 7 日专注趋势看板与分类统计**：
+  - 学习看板内置近 7 日每日专注时长柱状图，结合今日/累计统计与类别分布明细。
+  - 基于高精度硬件单调时钟（免疫系统时间跳变），严格扣除暂停与挂起耗时。
+  - **15 秒心跳崩溃恢复**：程序异常退出或断电后，下次启动自动安全清算未完成会话。
+- 🔄 **跨设备导出与去重合并同步**：
+  - 支持在控制中心导出 `.json` 备份，也支持从另一台电脑（Windows/Linux 互通）导入 `.json` 或 `.db`/`.sqlite` 文件，自动按时间与分类签名去重合并。
+- 🔔 **原生系统桌面通知 & 全屏护眼休息**：
+  - 专注结束或休息结束时触发原生桌面通知（Windows 托盘气泡 / Linux `GNotification`）。
+  - 支持“自动全屏休息”或“先提醒我”，支持自定义图片/视频背景播放（含静音开关），`Esc` 可随时退出休息画面。
 
-### 本地编译步骤
+---
+
+## 🛠️ 编译与安装
+
+### Windows 端
+
+- 环境要求：Windows 10 / 11 (x64)，C++17 编译器（MSVC 或 MinGW-w64），CMake 3.20+
 
 ```bash
-# 1. 克隆代码仓库
-git clone https://github.com/Leonherben/Yanlv-timer.git
-cd Yanlv-timer
-
-# 2. 生成构建文件
+git clone https://github.com/Leonherben/yanlv-timer.git
+cd yanlv-timer
 cmake -B build -DCMAKE_BUILD_TYPE=Release
-
-# 3. 编译发布包
 cmake --build build --config Release
 ```
 
-编译产物将生成在 `build/bin/YanlvTimer.exe`（单文件可执行程序，体积 < 5MB）。
+编译产物位于 `build/bin/YanlvTimer.exe`。
+
+### Linux 端 (Ubuntu / Linux Mint / Debian)
+
+```bash
+sudo apt-get update
+sudo apt-get install -y cmake ninja-build pkg-config \
+  libgtk-3-dev libayatana-appindicator3-dev libcurl4-openssl-dev libmpv-dev libx11-dev
+
+cmake -B build-linux-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-linux-release -j
+```
+
+运行 `./build-linux-release/bin/YanlvTimer`，或使用脚本一键安装到桌面菜单（`~/.local/bin/yanlv-timer`）：
+
+```bash
+./scripts/install_linux.sh              # 安装程序与桌面图标快捷方式
+./scripts/install_linux.sh --autostart  # 同时配置开机自动启动
+```
 
 ---
 
 ## 📁 目录结构
 
 ```text
-Yanlv-timer/
-├── .github/workflows/          # GitHub Actions 自动化 CI 构建脚本
-├── assets/                     # 内置图标与默认舒缓壁纸资源
+yanlv-timer/
 ├── src/
-│   ├── app/                    # 应用程序入口、单实例互斥、系统托盘
-│   ├── core/                   # 高精度单调计时器、状态机、系统电源事件监听
-│   ├── db/                     # 内嵌 SQLite 引擎与数据仓储层
-│   └── ui/                     # Direct2D 悬浮窗、启动气泡、全屏休息窗口与管理面板
-├── CMakeLists.txt              # CMake 项目构建定义
-├── LICENSE                     # MIT 开源许可证
-└── README.md                   # 项目中文文档
+│   ├── core/       # 跨平台计时引擎、状态机、AppController、系统电源休眠监听
+│   ├── db/         # SQLite 数据持久化、统计查询、JSON/DB 跨机导入导出合并
+│   ├── ui/         # Windows 原生 Direct2D 悬浮窗、控制中心与 RAII 封装
+│   ├── app/        # Windows 程序入口、托盘与全局热键
+│   ├── linux/      # Linux GTK3/Cairo/libmpv 原生桌面端、X11 热键与桌面通知
+│   └── utils/      # RAII 句柄工具、Win32 GDI/COM 包装、GitHub 更新器
+├── tests/          # 跨平台核心逻辑单元测试 (test_core)
+├── assets/         # 应用图标与默认休息壁纸资源
+└── scripts/        # Linux 本地安装脚本与辅助工具
 ```
 
 ---
 
-## 📄 开源许可证
+## 📄 开源协议
 
-本项目采用 [MIT License](LICENSE) 开源许可证。
+本项目基于 [MIT License](LICENSE) 开源。

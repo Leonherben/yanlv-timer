@@ -38,12 +38,15 @@ private:
 
     void OnChangeRecordCategory();
     void OnDeleteRecord();
+    void OnExportData();
+    void OnImportMerge();
     void OnAddCategory();
     void OnRenameCategory();
     void OnDeleteCategory();
     void OnBrowseMedia();
     void OnSaveSettings();
     void MarkDirty();
+    static gboolean OnStatsChartDraw(GtkWidget* widget, cairo_t* cr, gpointer userData);
     static gboolean OnPreviewDraw(GtkWidget* widget, cairo_t* cr, gpointer userData);
 
     GtkWidget* m_window = nullptr;
@@ -52,7 +55,9 @@ private:
     // 统计页
     GtkWidget* m_lblToday = nullptr;
     GtkWidget* m_lblTotal = nullptr;
+    GtkWidget* m_statsChartCanvas = nullptr;
     GtkListStore* m_storeCatStats = nullptr;
+    std::vector<DailyStatistics> m_cachedDailyStats;
 
     // 记录页
     GtkWidget* m_comboFilter = nullptr;

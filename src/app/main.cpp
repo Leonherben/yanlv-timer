@@ -6,6 +6,7 @@
 #include <string>
 #include <thread>
 
+#include "src/core/app_controller.h"
 #include "src/core/timer_engine.h"
 #include "src/core/power_listener.h"
 #include "src/db/repository.h"
@@ -197,12 +198,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
     yanlv::AppConfig config;
     yanlv::Repository::Instance().LoadConfig(config);
 
-    // 5. 初始化核心计时引擎与状态恢复
-    auto& engine = yanlv::TimerEngine::Instance();
-    engine.Initialize();
-    engine.SetDefaultDuration(config.lastDurationSeconds);
-
-    // 6. 创建全局消息宿主窗口
+    // 5. 创建全局消息宿主窗口
     WNDCLASSEXW wcMsg{};
     wcMsg.cbSize = sizeof(WNDCLASSEXW);
     wcMsg.lpfnWndProc = yanlv::MessageWindowProc;
@@ -233,10 +229,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
         }
     }
 
-    // 7. 初始化系统托盘
+    // 6. 初始化系统托盘
     yanlv::TrayIcon::Instance().Initialize(hMsgWnd, yanlv::WM_TRAY_CALLBACK);
 
-    // 8. 创建悬浮时钟
+    // 7. 创建悬浮时钟
     auto& clock = yanlv::FloatingClock::Instance();
     clock.SetPosition(config.clockPosX, config.clockPosY);
     clock.SetAlwaysOnTop(config.alwaysOnTop);
@@ -245,7 +241,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
     clock.Show();
     clock.UpdateDisplay(config.lastDurationSeconds, yanlv::TimerState::Idle);
 
-    // 9. 连接交互回调
+    // 8. 连接交互回调
     clock.SetOnQuickStartRequested([&]() {
         int x, y;
         clock.GetPosition(x, y);
@@ -256,65 +252,60 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
         yanlv::ManagementWindow::Instance().Show();
     });
 
-    // 10. 绑定计时器事件响应
-    engine.SetOnTick([&](int64_t remaining, int64_t /*elapsed*/) {
-        yanlv::TimerState st = engine.GetState();
-        clock.UpdateDisplay(remaining, st);
+    // 9. 初始化共享应用控制器
+    class WindowsPlatformHost final : public yanlv::IPlatformHost {
+    public:
+        WindowsPlatformHost(HWND msgWnd, yanlv::FloatingClock& clk)
+            : m_msgWnd(msgWnd), m_clock(clk) {}
 
-        if (yanlv::BreakFullscreen::Instance().IsActive()) {
-            yanlv::BreakFullscreen::Instance().UpdateCountdown(remaining);
+        void UpdateClockDisplay(int64_t remainingSeconds, yanlv::TimerState state) override {
+            m_clock.UpdateDisplay(remainingSeconds, state);
+        }
+        void UpdateBreakCountdown(int64_t remainingSeconds) override {
+            if (yanlv::BreakFullscreen::Instance().IsActive()) {
+                yanlv::BreakFullscreen::Instance().UpdateCountdown(remainingSeconds);
+            }
+        }
+        void UpdateTrayTooltip(yanlv::TimerState state, int64_t remainingSeconds) override {
+            yanlv::TrayIcon::Instance().UpdateTooltip(
+                yanlv::AppController::FormatTrayTooltip(state, remainingSeconds));
+        }
+        void OnTimerStateChanged(yanlv::TimerState /*newState*/) override {}
+        void ShowBreakView(const std::wstring& mediaPath, bool videoMuted) override {
+            m_clock.Hide();
+            yanlv::BreakFullscreen::Instance().ShowBreak(mediaPath, videoMuted);
+        }
+        void CloseBreakView() override {
+            yanlv::BreakFullscreen::Instance().CloseBreak();
+        }
+        void RequestBreakPromptAsync() override {
+            PostMessageW(m_msgWnd, yanlv::WM_APP_BREAK_PROMPT, 0, 0);
+        }
+        void ShowClockAfterBreak(int64_t defaultDurationSeconds) override {
+            m_clock.Show();
+            m_clock.UpdateDisplay(defaultDurationSeconds, yanlv::TimerState::Idle);
         }
 
-        // 更新托盘提示信息
-        wchar_t tipBuf[64];
-        int64_t mins = remaining / 60;
-        int64_t secs = remaining % 60;
-        if (st == yanlv::TimerState::Studying) {
-            swprintf_s(tipBuf, L"言律时钟 - FOCUS (%02lld:%02lld)", mins, secs);
-        } else if (st == yanlv::TimerState::Paused) {
-            swprintf_s(tipBuf, L"言律时钟 - PAUSE (%02lld:%02lld)", mins, secs);
-        } else if (st == yanlv::TimerState::Breaking) {
-            swprintf_s(tipBuf, L"言律时钟 - REST (%02lld:%02lld)", mins, secs);
-        } else {
-            swprintf_s(tipBuf, L"言律时钟 - IDLE");
-        }
-        yanlv::TrayIcon::Instance().UpdateTooltip(tipBuf);
-    });
+    private:
+        HWND m_msgWnd;
+        yanlv::FloatingClock& m_clock;
+    };
 
-    engine.SetOnStateChange([&](yanlv::TimerState /*oldState*/, yanlv::TimerState newState) {
-        int64_t rem = (newState == yanlv::TimerState::Idle)
-            ? engine.GetDefaultDuration()
-            : engine.GetRemainingSeconds();
-        clock.UpdateDisplay(rem, newState);
+    WindowsPlatformHost host(hMsgWnd, clock);
+    yanlv::AppController controller;
+    controller.Initialize(&host, config);
 
-        if (newState == yanlv::TimerState::Breaking) {
-            yanlv::AppConfig curConfig;
-            yanlv::Repository::Instance().LoadConfig(curConfig);
-            clock.Hide();
-            yanlv::BreakFullscreen::Instance().ShowBreak(curConfig.customMediaPath, curConfig.videoMuted);
-        }
-    });
-
-    engine.SetOnBreakPrompt([hMsgWnd]() {
-        // 异步投递消息弹窗，避免阻塞 WM_TIMER 及持锁重入
-        PostMessageW(hMsgWnd, yanlv::WM_APP_BREAK_PROMPT, 0, 0);
-    });
-
-    engine.SetOnBreakFinished([&]() {
-        yanlv::BreakFullscreen::Instance().CloseBreak();
-        clock.Show();
-        clock.UpdateDisplay(engine.GetDefaultDuration(), yanlv::TimerState::Idle);
-    });
-
-    // 11. 启动引擎驱动定时器 (150ms 轮询)
+    // 10. 启动引擎驱动定时器 (150ms 轮询)
     SetTimer(hMsgWnd, yanlv::TIMER_ID_ENGINE_TICK, 150, nullptr);
 
-    // 12. 消息循环
+    // 11. 消息循环
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+
+    controller.Shutdown();
 
     // 13. 程序正常退出前仅保存时钟坐标与置顶状态 (绝不覆盖用户通过控制中心保存的各项个性化设置)
     int saveX, saveY;

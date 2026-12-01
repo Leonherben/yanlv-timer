@@ -1,9 +1,8 @@
 #include "src/db/repository.h"
 #include "src/db/sqlite3.h"
-#include "src/utils/win_utils.h"
+#include "src/utils/platform_utils.h"
+#include "src/utils/raii.h"
 
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
 #include <algorithm>
 #include <ctime>
 #include <sstream>
@@ -12,10 +11,25 @@ namespace yanlv {
 
 namespace {
 
+struct SqliteStmtDeleter {
+    void operator()(sqlite3_stmt* stmt) const noexcept {
+        if (stmt) sqlite3_finalize(stmt);
+    }
+};
+using SqliteStmtPtr = utils::UniqueHandle<sqlite3_stmt*, SqliteStmtDeleter>;
+
+SqliteStmtPtr PrepareStmt(sqlite3* db, const char* sql) {
+    SqliteStmtPtr stmt;
+    if (sqlite3_prepare_v2(db, sql, -1, stmt.outPtr(), nullptr) != SQLITE_OK) {
+        stmt.reset();
+    }
+    return stmt;
+}
+
 int64_t GetTodayStartTimestamp() {
     auto now = std::time(nullptr);
     std::tm tmNow{};
-    localtime_s(&tmNow, &now);
+    utils::LocalTimeSafe(now, tmNow);
     tmNow.tm_hour = 0;
     tmNow.tm_min = 0;
     tmNow.tm_sec = 0;
@@ -46,15 +60,11 @@ bool UpsertSetting(sqlite3* db, const std::string& key, const std::string& val) 
     const char* sql =
         "INSERT INTO settings (key, value) VALUES (?, ?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-        return false;
-    }
-    sqlite3_bind_text(stmt, 1, key.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 2, val.c_str(), -1, SQLITE_TRANSIENT);
-    bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
-    sqlite3_finalize(stmt);
-    return ok;
+    auto stmt = PrepareStmt(db, sql);
+    if (!stmt) return false;
+    sqlite3_bind_text(stmt.get(), 1, key.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.get(), 2, val.c_str(), -1, SQLITE_TRANSIENT);
+    return sqlite3_step(stmt.get()) == SQLITE_DONE;
 }
 
 } // namespace
@@ -152,17 +162,15 @@ std::vector<Category> Repository::GetAllCategories() {
     if (!m_db) return result;
 
     const char* sql = "SELECT id, name, created_at FROM categories ORDER BY id ASC;";
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
+    if (auto stmt = PrepareStmt(m_db, sql)) {
+        while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
             Category cat;
-            cat.id = sqlite3_column_int64(stmt, 0);
-            const char* nameText = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+            cat.id = sqlite3_column_int64(stmt.get(), 0);
+            const char* nameText = reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 1));
             if (nameText) cat.name = utils::Utf8ToWide(nameText);
-            cat.createdAt = sqlite3_column_int64(stmt, 2);
+            cat.createdAt = sqlite3_column_int64(stmt.get(), 2);
             result.push_back(cat);
         }
-        sqlite3_finalize(stmt);
     }
     return result;
 }
@@ -172,15 +180,13 @@ int64_t Repository::AddCategory(const std::wstring& name) {
     if (!m_db || name.empty()) return -1;
 
     const char* sql = "INSERT INTO categories (name, created_at) VALUES (?, strftime('%s', 'now'));";
-    sqlite3_stmt* stmt = nullptr;
     int64_t newId = -1;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+    if (auto stmt = PrepareStmt(m_db, sql)) {
         std::string utf8Name = utils::WideToUtf8(name);
-        sqlite3_bind_text(stmt, 1, utf8Name.c_str(), -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(stmt) == SQLITE_DONE) {
+        sqlite3_bind_text(stmt.get(), 1, utf8Name.c_str(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(stmt.get()) == SQLITE_DONE) {
             newId = sqlite3_last_insert_rowid(m_db);
         }
-        sqlite3_finalize(stmt);
     }
     return newId;
 }
@@ -190,16 +196,12 @@ bool Repository::UpdateCategoryName(int64_t id, const std::wstring& newName) {
     if (!m_db || id <= 0 || newName.empty()) return false;
 
     const char* sql = "UPDATE categories SET name = ? WHERE id = ?;";
-    sqlite3_stmt* stmt = nullptr;
-    bool success = false;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        std::string utf8Name = utils::WideToUtf8(newName);
-        sqlite3_bind_text(stmt, 1, utf8Name.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(stmt, 2, id);
-        success = (sqlite3_step(stmt) == SQLITE_DONE) && (sqlite3_changes(m_db) > 0);
-        sqlite3_finalize(stmt);
-    }
-    return success;
+    auto stmt = PrepareStmt(m_db, sql);
+    if (!stmt) return false;
+    std::string utf8Name = utils::WideToUtf8(newName);
+    sqlite3_bind_text(stmt.get(), 1, utf8Name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt.get(), 2, id);
+    return (sqlite3_step(stmt.get()) == SQLITE_DONE) && (sqlite3_changes(m_db) > 0);
 }
 
 bool Repository::DeleteCategory(int64_t id) {
@@ -211,16 +213,13 @@ bool Repository::DeleteCategory(int64_t id) {
     }
 
     auto execBindId = [this, id](const char* sql, int* outChanges = nullptr) -> bool {
-        sqlite3_stmt* stmt = nullptr;
-        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-            return false;
-        }
-        sqlite3_bind_int64(stmt, 1, id);
-        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        auto stmt = PrepareStmt(m_db, sql);
+        if (!stmt) return false;
+        sqlite3_bind_int64(stmt.get(), 1, id);
+        bool ok = (sqlite3_step(stmt.get()) == SQLITE_DONE);
         if (ok && outChanges) {
             *outChanges = sqlite3_changes(m_db);
         }
-        sqlite3_finalize(stmt);
         return ok;
     };
 
@@ -251,15 +250,13 @@ std::wstring Repository::GetCategoryName(int64_t id) {
     if (!m_db) return L"";
 
     const char* sql = "SELECT name FROM categories WHERE id = ?;";
-    sqlite3_stmt* stmt = nullptr;
     std::wstring name;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_int64(stmt, 1, id);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            const char* text = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+    if (auto stmt = PrepareStmt(m_db, sql)) {
+        sqlite3_bind_int64(stmt.get(), 1, id);
+        if (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+            const char* text = reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 0));
             if (text) name = utils::Utf8ToWide(text);
         }
-        sqlite3_finalize(stmt);
     }
     return name;
 }
@@ -271,19 +268,17 @@ int64_t Repository::AddRecord(const StudyRecord& record) {
     const char* sql = 
         "INSERT INTO records (category_id, start_time, end_time, planned_duration, actual_duration, finish_type) "
         "VALUES (?, ?, ?, ?, ?, ?);";
-    sqlite3_stmt* stmt = nullptr;
     int64_t newId = -1;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_int64(stmt, 1, record.categoryId);
-        sqlite3_bind_int64(stmt, 2, record.startTime);
-        sqlite3_bind_int64(stmt, 3, record.endTime);
-        sqlite3_bind_int64(stmt, 4, record.plannedDuration);
-        sqlite3_bind_int64(stmt, 5, record.actualDuration);
-        sqlite3_bind_int(stmt, 6, static_cast<int>(record.finishType));
-        if (sqlite3_step(stmt) == SQLITE_DONE) {
+    if (auto stmt = PrepareStmt(m_db, sql)) {
+        sqlite3_bind_int64(stmt.get(), 1, record.categoryId);
+        sqlite3_bind_int64(stmt.get(), 2, record.startTime);
+        sqlite3_bind_int64(stmt.get(), 3, record.endTime);
+        sqlite3_bind_int64(stmt.get(), 4, record.plannedDuration);
+        sqlite3_bind_int64(stmt.get(), 5, record.actualDuration);
+        sqlite3_bind_int(stmt.get(), 6, static_cast<int>(record.finishType));
+        if (sqlite3_step(stmt.get()) == SQLITE_DONE) {
             newId = sqlite3_last_insert_rowid(m_db);
         }
-        sqlite3_finalize(stmt);
     }
     return newId;
 }
@@ -293,15 +288,11 @@ bool Repository::UpdateRecordCategory(int64_t recordId, int64_t newCategoryId) {
     if (!m_db || recordId <= 0 || newCategoryId <= 0) return false;
 
     const char* sql = "UPDATE records SET category_id = ? WHERE id = ?;";
-    sqlite3_stmt* stmt = nullptr;
-    bool success = false;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_int64(stmt, 1, newCategoryId);
-        sqlite3_bind_int64(stmt, 2, recordId);
-        success = (sqlite3_step(stmt) == SQLITE_DONE) && (sqlite3_changes(m_db) > 0);
-        sqlite3_finalize(stmt);
-    }
-    return success;
+    auto stmt = PrepareStmt(m_db, sql);
+    if (!stmt) return false;
+    sqlite3_bind_int64(stmt.get(), 1, newCategoryId);
+    sqlite3_bind_int64(stmt.get(), 2, recordId);
+    return (sqlite3_step(stmt.get()) == SQLITE_DONE) && (sqlite3_changes(m_db) > 0);
 }
 
 bool Repository::DeleteRecord(int64_t recordId) {
@@ -309,14 +300,10 @@ bool Repository::DeleteRecord(int64_t recordId) {
     if (!m_db || recordId <= 0) return false;
 
     const char* sql = "DELETE FROM records WHERE id = ?;";
-    sqlite3_stmt* stmt = nullptr;
-    bool success = false;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_int64(stmt, 1, recordId);
-        success = (sqlite3_step(stmt) == SQLITE_DONE) && (sqlite3_changes(m_db) > 0);
-        sqlite3_finalize(stmt);
-    }
-    return success;
+    auto stmt = PrepareStmt(m_db, sql);
+    if (!stmt) return false;
+    sqlite3_bind_int64(stmt.get(), 1, recordId);
+    return (sqlite3_step(stmt.get()) == SQLITE_DONE) && (sqlite3_changes(m_db) > 0);
 }
 
 std::vector<StudyRecord> Repository::GetRecords(int64_t categoryIdFilter, int limit) {
@@ -334,28 +321,26 @@ std::vector<StudyRecord> Repository::GetRecords(int64_t categoryIdFilter, int li
     }
     sql += "ORDER BY r.start_time DESC LIMIT ?;";
 
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+    if (auto stmt = PrepareStmt(m_db, sql.c_str())) {
         int paramIdx = 1;
         if (categoryIdFilter > 0) {
-            sqlite3_bind_int64(stmt, paramIdx++, categoryIdFilter);
+            sqlite3_bind_int64(stmt.get(), paramIdx++, categoryIdFilter);
         }
-        sqlite3_bind_int(stmt, paramIdx++, limit > 0 ? limit : 200);
+        sqlite3_bind_int(stmt.get(), paramIdx++, limit > 0 ? limit : 200);
 
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
+        while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
             StudyRecord rec;
-            rec.id = sqlite3_column_int64(stmt, 0);
-            rec.categoryId = sqlite3_column_int64(stmt, 1);
-            const char* catName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+            rec.id = sqlite3_column_int64(stmt.get(), 0);
+            rec.categoryId = sqlite3_column_int64(stmt.get(), 1);
+            const char* catName = reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 2));
             rec.categoryName = catName ? utils::Utf8ToWide(catName) : L"未分类";
-            rec.startTime = sqlite3_column_int64(stmt, 3);
-            rec.endTime = sqlite3_column_int64(stmt, 4);
-            rec.plannedDuration = sqlite3_column_int64(stmt, 5);
-            rec.actualDuration = sqlite3_column_int64(stmt, 6);
-            rec.finishType = static_cast<FinishType>(sqlite3_column_int(stmt, 7));
+            rec.startTime = sqlite3_column_int64(stmt.get(), 3);
+            rec.endTime = sqlite3_column_int64(stmt.get(), 4);
+            rec.plannedDuration = sqlite3_column_int64(stmt.get(), 5);
+            rec.actualDuration = sqlite3_column_int64(stmt.get(), 6);
+            rec.finishType = static_cast<FinishType>(sqlite3_column_int(stmt.get(), 7));
             result.push_back(rec);
         }
-        sqlite3_finalize(stmt);
     }
     return result;
 }
@@ -367,25 +352,22 @@ StudyStatistics Repository::GetOverallStatistics() {
 
     // 总体累计
     const char* sqlTotal = "SELECT COALESCE(SUM(actual_duration), 0), COUNT(id) FROM records;";
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sqlTotal, -1, &stmt, nullptr) == SQLITE_OK) {
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            stats.totalDurationSeconds = sqlite3_column_int64(stmt, 0);
-            stats.totalCount = sqlite3_column_int64(stmt, 1);
+    if (auto stmt = PrepareStmt(m_db, sqlTotal)) {
+        if (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+            stats.totalDurationSeconds = sqlite3_column_int64(stmt.get(), 0);
+            stats.totalCount = sqlite3_column_int64(stmt.get(), 1);
         }
-        sqlite3_finalize(stmt);
     }
 
     // 今日统计
     int64_t todayStart = GetTodayStartTimestamp();
     const char* sqlToday = "SELECT COALESCE(SUM(actual_duration), 0), COUNT(id) FROM records WHERE start_time >= ?;";
-    if (sqlite3_prepare_v2(m_db, sqlToday, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_int64(stmt, 1, todayStart);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            stats.todayDurationSeconds = sqlite3_column_int64(stmt, 0);
-            stats.todayCount = sqlite3_column_int64(stmt, 1);
+    if (auto stmt = PrepareStmt(m_db, sqlToday)) {
+        sqlite3_bind_int64(stmt.get(), 1, todayStart);
+        if (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+            stats.todayDurationSeconds = sqlite3_column_int64(stmt.get(), 0);
+            stats.todayCount = sqlite3_column_int64(stmt.get(), 1);
         }
-        sqlite3_finalize(stmt);
     }
 
     return stats;
@@ -403,18 +385,16 @@ std::vector<CategoryStatistics> Repository::GetCategoryStatistics() {
         "GROUP BY c.id, c.name "
         "ORDER BY total_sec DESC, c.id ASC;";
 
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
+    if (auto stmt = PrepareStmt(m_db, sql)) {
+        while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
             CategoryStatistics item;
-            item.categoryId = sqlite3_column_int64(stmt, 0);
-            const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+            item.categoryId = sqlite3_column_int64(stmt.get(), 0);
+            const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 1));
             item.categoryName = name ? utils::Utf8ToWide(name) : L"未分类";
-            item.totalDurationSeconds = sqlite3_column_int64(stmt, 2);
-            item.totalCount = sqlite3_column_int64(stmt, 3);
+            item.totalDurationSeconds = sqlite3_column_int64(stmt.get(), 2);
+            item.totalCount = sqlite3_column_int64(stmt.get(), 3);
             result.push_back(item);
         }
-        sqlite3_finalize(stmt);
     }
     return result;
 }
@@ -433,18 +413,14 @@ bool Repository::SaveActiveSession(const ActiveSession& session) {
         "elapsed_seconds = excluded.elapsed_seconds, "
         "is_paused = excluded.is_paused;";
 
-    sqlite3_stmt* stmt = nullptr;
-    bool success = false;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_int64(stmt, 1, session.categoryId);
-        sqlite3_bind_int64(stmt, 2, session.startTime);
-        sqlite3_bind_int64(stmt, 3, session.plannedDuration);
-        sqlite3_bind_int64(stmt, 4, session.elapsedSeconds);
-        sqlite3_bind_int(stmt, 5, session.isPaused ? 1 : 0);
-        success = (sqlite3_step(stmt) == SQLITE_DONE);
-        sqlite3_finalize(stmt);
-    }
-    return success;
+    auto stmt = PrepareStmt(m_db, sql);
+    if (!stmt) return false;
+    sqlite3_bind_int64(stmt.get(), 1, session.categoryId);
+    sqlite3_bind_int64(stmt.get(), 2, session.startTime);
+    sqlite3_bind_int64(stmt.get(), 3, session.plannedDuration);
+    sqlite3_bind_int64(stmt.get(), 4, session.elapsedSeconds);
+    sqlite3_bind_int(stmt.get(), 5, session.isPaused ? 1 : 0);
+    return sqlite3_step(stmt.get()) == SQLITE_DONE;
 }
 
 bool Repository::ClearActiveSession() {
@@ -459,19 +435,17 @@ bool Repository::CheckAndRecoverInterruptedSession(StudyRecord* outRecovered) {
     if (!m_db) return false;
 
     const char* sql = "SELECT category_id, start_time, planned_duration, elapsed_seconds FROM active_session WHERE id = 1;";
-    sqlite3_stmt* stmt = nullptr;
     bool hasSession = false;
     ActiveSession session;
 
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
+    if (auto stmt = PrepareStmt(m_db, sql)) {
+        if (sqlite3_step(stmt.get()) == SQLITE_ROW) {
             hasSession = true;
-            session.categoryId = sqlite3_column_int64(stmt, 0);
-            session.startTime = sqlite3_column_int64(stmt, 1);
-            session.plannedDuration = sqlite3_column_int64(stmt, 2);
-            session.elapsedSeconds = sqlite3_column_int64(stmt, 3);
+            session.categoryId = sqlite3_column_int64(stmt.get(), 0);
+            session.startTime = sqlite3_column_int64(stmt.get(), 1);
+            session.plannedDuration = sqlite3_column_int64(stmt.get(), 2);
+            session.elapsedSeconds = sqlite3_column_int64(stmt.get(), 3);
         }
-        sqlite3_finalize(stmt);
     }
 
     if (hasSession && session.elapsedSeconds > 0) {
@@ -487,21 +461,19 @@ bool Repository::CheckAndRecoverInterruptedSession(StudyRecord* outRecovered) {
         const char* insertSql = 
             "INSERT INTO records (category_id, start_time, end_time, planned_duration, actual_duration, finish_type) "
             "VALUES (?, ?, ?, ?, ?, ?);";
-        sqlite3_stmt* insStmt = nullptr;
-        if (sqlite3_prepare_v2(m_db, insertSql, -1, &insStmt, nullptr) == SQLITE_OK) {
-            sqlite3_bind_int64(insStmt, 1, rec.categoryId);
-            sqlite3_bind_int64(insStmt, 2, rec.startTime);
-            sqlite3_bind_int64(insStmt, 3, rec.endTime);
-            sqlite3_bind_int64(insStmt, 4, rec.plannedDuration);
-            sqlite3_bind_int64(insStmt, 5, rec.actualDuration);
-            sqlite3_bind_int(insStmt, 6, static_cast<int>(rec.finishType));
-            if (sqlite3_step(insStmt) == SQLITE_DONE) {
+        if (auto insStmt = PrepareStmt(m_db, insertSql)) {
+            sqlite3_bind_int64(insStmt.get(), 1, rec.categoryId);
+            sqlite3_bind_int64(insStmt.get(), 2, rec.startTime);
+            sqlite3_bind_int64(insStmt.get(), 3, rec.endTime);
+            sqlite3_bind_int64(insStmt.get(), 4, rec.plannedDuration);
+            sqlite3_bind_int64(insStmt.get(), 5, rec.actualDuration);
+            sqlite3_bind_int(insStmt.get(), 6, static_cast<int>(rec.finishType));
+            if (sqlite3_step(insStmt.get()) == SQLITE_DONE) {
                 rec.id = sqlite3_last_insert_rowid(m_db);
                 if (outRecovered) {
                     *outRecovered = rec;
                 }
             }
-            sqlite3_finalize(insStmt);
         }
         // 清理暂存表
         sqlite3_exec(m_db, "DELETE FROM active_session WHERE id = 1;", nullptr, nullptr, nullptr);
@@ -518,11 +490,10 @@ bool Repository::LoadConfig(AppConfig& config) {
     if (!m_db) return false;
 
     const char* sql = "SELECT key, value FROM settings;";
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
-            const char* key = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-            const char* val = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+    if (auto stmt = PrepareStmt(m_db, sql)) {
+        while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+            const char* key = reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 0));
+            const char* val = reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 1));
             if (!key || !val) continue;
 
             std::string sKey(key);
@@ -554,7 +525,6 @@ bool Repository::LoadConfig(AppConfig& config) {
             }
             else if (sKey == "show_real_time") config.showRealTimeWhenIdle = (sVal == "1");
         }
-        sqlite3_finalize(stmt);
     }
     if (config.clockTextColor.empty()) {
         config.clockTextColor = "#0F172A";

@@ -2,6 +2,7 @@
 #include "src/ui/floating_clock.h"
 #include "src/db/repository.h"
 #include "src/utils/updater.h"
+#include "src/utils/win_utils.h"
 #include "src/app/resource.h"
 #include <commctrl.h>
 #include <commdlg.h>
@@ -540,8 +541,8 @@ LRESULT CALLBACK TabPanelProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
         if (GetDlgCtrlID(hCtl) == ID_EDIT_MEDIA_PATH) {
             SetTextColor(hdc, RGB(51, 65, 85));
             SetBkColor(hdc, RGB(248, 250, 252));
-            static HBRUSH s_hBrMedia = CreateSolidBrush(RGB(248, 250, 252));
-            return reinterpret_cast<INT_PTR>(s_hBrMedia);
+            HBRUSH hBr = ManagementWindow::Instance().GetMediaPathBrush();
+            return reinterpret_cast<INT_PTR>(hBr ? hBr : GetStockObject(WHITE_BRUSH));
         }
         SetTextColor(hdc, RGB(15, 23, 42));
         SetBkColor(hdc, RGB(255, 255, 255));
@@ -590,13 +591,9 @@ std::wstring FormatTimestamp(int64_t timestamp) {
 }
 
 COLORREF ParseHexColor(const std::string& hex) {
-    if (hex.size() >= 7 && hex[0] == '#') {
-        unsigned int r = 15, g = 23, b = 42;
-        if (sscanf_s(hex.c_str() + 1, "%02x%02x%02x", &r, &g, &b) == 3) {
-            return RGB(r, g, b);
-        }
-    }
-    return RGB(15, 23, 42);
+    unsigned int r = 15, g = 23, b = 42;
+    utils::ParseHexRgb(hex, r, g, b);
+    return RGB(r, g, b);
 }
 
 } // namespace
@@ -621,6 +618,7 @@ ManagementWindow::~ManagementWindow() {
     if (m_hBrushAccent) DeleteObject(m_hBrushAccent);
     if (m_hBrushBorder) DeleteObject(m_hBrushBorder);
     if (m_hBrushCardSub) DeleteObject(m_hBrushCardSub);
+    if (m_hBrushMediaPath) DeleteObject(m_hBrushMediaPath);
     if (m_hPenBorder) DeleteObject(m_hPenBorder);
 
     if (m_hWnd) {
@@ -646,6 +644,7 @@ bool ManagementWindow::Create() {
     m_hBrushAccent = CreateSolidBrush(RGB(65, 100, 222));    // #4164DE 皇家蓝强调色
     m_hBrushBorder = CreateSolidBrush(RGB(226, 232, 240));   // #E2E8F0 Slate-200 边框
     m_hBrushCardSub = CreateSolidBrush(RGB(241, 245, 249));  // #F1F5F9 辅助浅灰底
+    m_hBrushMediaPath = CreateSolidBrush(RGB(248, 250, 252));// #F8FAFC 媒体路径浅灰底
     m_hPenBorder = CreatePen(PS_SOLID, 1, RGB(226, 232, 240));
 
     // 注册主窗口类
@@ -1195,16 +1194,25 @@ void ManagementWindow::RefreshStats() {
 
 void ManagementWindow::RefreshRecords() {
     m_cachedCategories = Repository::Instance().GetAllCategories();
-    m_cachedRecords = Repository::Instance().GetRecords();
 
-    // 刷新筛选下拉框
+    // 刷新筛选下拉框并保持当前选中类别
     SendMessage(m_hComboFilter, CB_RESETCONTENT, 0, 0);
     SendMessageW(m_hComboFilter, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"全部类别"));
 
-    for (const auto& cat : m_cachedCategories) {
+    int filterSel = 0;
+    for (size_t i = 0; i < m_cachedCategories.size(); ++i) {
+        const auto& cat = m_cachedCategories[i];
         SendMessageW(m_hComboFilter, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(cat.name.c_str()));
+        if (cat.id == m_selectedFilterCategoryId) {
+            filterSel = static_cast<int>(i + 1);
+        }
     }
-    SendMessage(m_hComboFilter, CB_SETCURSEL, 0, 0);
+    if (filterSel == 0) {
+        m_selectedFilterCategoryId = 0;
+    }
+    SendMessage(m_hComboFilter, CB_SETCURSEL, filterSel, 0);
+
+    m_cachedRecords = Repository::Instance().GetRecords(m_selectedFilterCategoryId);
 
     // 刷新记录列表
     ListView_DeleteAllItems(m_hListRecords);
@@ -1311,7 +1319,12 @@ void ManagementWindow::UpdateMediaTooltip() {
         ti.uId = reinterpret_cast<UINT_PTR>(m_hEditMediaPath);
         std::wstring tip = m_fullMediaPath.empty() ? L"当前使用系统默认内置壁纸" : m_fullMediaPath;
         ti.lpszText = const_cast<LPWSTR>(tip.c_str());
-        SendMessageW(m_hTooltipMedia, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+        if (!m_tooltipRegistered) {
+            SendMessageW(m_hTooltipMedia, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+            m_tooltipRegistered = true;
+        } else {
+            SendMessageW(m_hTooltipMedia, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&ti));
+        }
     }
 }
 
@@ -1341,10 +1354,19 @@ void ManagementWindow::OnChangeRecordCategory() {
     ListView_GetItem(m_hListRecords, &item);
     int64_t recordId = static_cast<int64_t>(item.lParam);
 
-    if (m_cachedCategories.empty()) return;
+    if (m_cachedCategories.size() <= 1) return;
+
+    int64_t currentCategoryId = 1;
+    for (const auto& rec : m_cachedRecords) {
+        if (rec.id == recordId) {
+            currentCategoryId = rec.categoryId;
+            break;
+        }
+    }
+
     int nextCatIdx = 0;
     for (size_t i = 0; i < m_cachedCategories.size(); ++i) {
-        if (m_cachedCategories[i].name == m_cachedRecords[sel].categoryName) {
+        if (m_cachedCategories[i].id == currentCategoryId) {
             nextCatIdx = static_cast<int>((i + 1) % m_cachedCategories.size());
             break;
         }
@@ -1490,8 +1512,8 @@ void ManagementWindow::OnSaveSettings() {
         config.clockTextColor = colors[colorIdx];
     }
 
-    // 5. 始终置顶（默认始终保持置顶）
-    config.alwaysOnTop = true;
+    // 5. 保留当前窗口置顶状态（避免覆盖用户在右键菜单的切换）
+    config.alwaysOnTop = FloatingClock::Instance().IsAlwaysOnTop();
 
     // 6. 休息设置
     if (SendMessage(m_hSegBreakMode, BM_GETCHECK, 0, 0) == 0) {
@@ -1966,6 +1988,12 @@ LRESULT ManagementWindow::HandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
             SwitchTab(2);
             return 0;
         } else if (id == ID_COMBO_FILTER && code == CBN_SELCHANGE) {
+            int sel = static_cast<int>(SendMessage(m_hComboFilter, CB_GETCURSEL, 0, 0));
+            if (sel <= 0 || sel > static_cast<int>(m_cachedCategories.size())) {
+                m_selectedFilterCategoryId = 0;
+            } else {
+                m_selectedFilterCategoryId = m_cachedCategories[sel - 1].id;
+            }
             RefreshRecords();
             return 0;
         } else if (id == ID_SEG_IDLE_MODE) {

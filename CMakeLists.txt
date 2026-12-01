@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD 11)
 
-add_definitions(-DUNICODE -D_UNICODE)
+add_compile_definitions(UNICODE _UNICODE YANLV_APP_VERSION_RAW=v${PROJECT_VERSION})
 
 # 输出目录
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
@@ -19,15 +19,21 @@ if(MSVC)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
 else()
     # MinGW / GCC 配置
-    add_compile_options(-Wall -Wextra -O3)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall> $<$<COMPILE_LANGUAGE:CXX>:-Wextra> -O3)
     add_link_options(-static -static-libgcc -static-libstdc++)
+    if(WIN32)
+        set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} -c65001")
+    endif()
 endif()
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
+# 内嵌 SQLite 编译一次并复用到主程序与测试目标
+add_library(sqlite3_obj OBJECT src/db/sqlite3.c)
+
 # 源码列表
 set(SOURCES
-    src/db/sqlite3.c
+    $<TARGET_OBJECTS:sqlite3_obj>
     src/db/repository.cpp
     src/core/timer_engine.cpp
     src/core/power_listener.cpp
@@ -70,7 +76,7 @@ target_link_libraries(YanlvTimer PRIVATE
 option(BUILD_TESTS "Build test suite" ON)
 if(BUILD_TESTS)
     add_executable(test_core
-        src/db/sqlite3.c
+        $<TARGET_OBJECTS:sqlite3_obj>
         src/db/repository.cpp
         src/core/timer_engine.cpp
         src/utils/updater.cpp

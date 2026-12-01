@@ -32,6 +32,13 @@ void TimerEngine::SetState(TimerState newState) {
     }
 }
 
+void TimerEngine::SetDefaultDuration(int64_t durationSeconds) {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    if (durationSeconds > 0) {
+        m_defaultDurationSeconds = durationSeconds;
+    }
+}
+
 bool TimerEngine::StartStudy(int64_t categoryId, int64_t durationSeconds) {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (m_state.load() != TimerState::Idle || durationSeconds <= 0) {
@@ -39,6 +46,7 @@ bool TimerEngine::StartStudy(int64_t categoryId, int64_t durationSeconds) {
     }
 
     m_currentCategoryId = categoryId > 0 ? categoryId : 1;
+    m_defaultDurationSeconds = durationSeconds;
     m_plannedDuration = durationSeconds;
     m_studyStartTime = static_cast<int64_t>(std::time(nullptr));
     m_accumulatedSeconds = 0;
@@ -95,7 +103,7 @@ bool TimerEngine::Abort() {
     SetState(TimerState::Idle);
 
     if (m_onTick) {
-        m_onTick(0, 0);
+        m_onTick(m_defaultDurationSeconds, 0);
     }
     return true;
 }
@@ -114,7 +122,7 @@ bool TimerEngine::CancelStudy() {
     SetState(TimerState::Idle);
 
     if (m_onTick) {
-        m_onTick(0, 0);
+        m_onTick(m_defaultDurationSeconds, 0);
     }
     return true;
 }
@@ -177,12 +185,13 @@ void TimerEngine::ConfirmBreak(bool acceptBreak) {
     } else {
         SetState(TimerState::Idle);
         if (m_onTick) {
-            m_onTick(0, 0);
+            m_onTick(m_defaultDurationSeconds, 0);
         }
     }
 }
 
 bool TimerEngine::StartBreak(int64_t breakDuration) {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
     m_breakTotalDuration = breakDuration > 0 ? breakDuration : 300;
     m_breakElapsedSeconds = 0;
     m_breakStartTime = std::chrono::steady_clock::now();
@@ -207,7 +216,7 @@ bool TimerEngine::SkipBreak() {
         m_onBreakFinished();
     }
     if (m_onTick) {
-        m_onTick(0, 0);
+        m_onTick(m_defaultDurationSeconds, 0);
     }
     return true;
 }
@@ -313,7 +322,7 @@ void TimerEngine::Update() {
                 m_onBreakFinished();
             }
             if (m_onTick) {
-                m_onTick(0, 0);
+                m_onTick(m_defaultDurationSeconds, 0);
             }
             return;
         }
@@ -329,7 +338,7 @@ void TimerEngine::Update() {
         if (curSec != m_lastReportedRemaining) {
             m_lastReportedRemaining = curSec;
             if (m_onTick) {
-                m_onTick(m_plannedDuration > 0 ? m_plannedDuration : 25 * 60, 0);
+                m_onTick(m_plannedDuration > 0 ? m_plannedDuration : m_defaultDurationSeconds, 0);
             }
         }
     }

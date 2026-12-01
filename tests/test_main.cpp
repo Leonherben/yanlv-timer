@@ -5,6 +5,7 @@
 #include <filesystem>
 #include "src/core/timer_types.h"
 #include "src/db/repository.h"
+#include "src/db/sqlite3.h"
 #include "src/core/timer_engine.h"
 #include "src/utils/updater.h"
 
@@ -143,6 +144,16 @@ bool TestRecordsAndStatistics() {
     // 测试删除无效记录: 删除记录2
     bool deleted = repo.DeleteRecord(r2);
     TEST_ASSERT(deleted, "Failed to delete record");
+    TEST_ASSERT(!repo.DeleteRecord(r2), "Deleting non-existent record should return false");
+    TEST_ASSERT(!repo.UpdateRecordCategory(999999, catAlgo), "Updating non-existent record should return false");
+
+    // 测试按类别筛选记录
+    auto filteredAlgo = repo.GetRecords(catAlgo);
+    TEST_ASSERT(filteredAlgo.size() == 1, "Filtered algo records should have 1 item");
+    TEST_ASSERT(filteredAlgo[0].id == r1, "Filtered record ID mismatch");
+
+    auto filteredEmpty = repo.GetRecords(999999);
+    TEST_ASSERT(filteredEmpty.empty(), "Filtered non-existent category should be empty");
 
     overall = repo.GetOverallStatistics();
     TEST_ASSERT(overall.totalCount == 1, "Overall count should decrease to 1 after deletion");
@@ -201,6 +212,8 @@ bool TestTimerEngineLifecycle() {
 
     // 注册状态回调，验证回调重入 GetRemainingSeconds() 绝不死锁
     engine.SetOnStateChange([&](yanlv::TimerState oldSt, yanlv::TimerState newSt) {
+        (void)oldSt;
+        (void)newSt;
         int64_t rem = engine.GetRemainingSeconds();
         (void)rem;
     });
@@ -211,6 +224,7 @@ bool TestTimerEngineLifecycle() {
     bool started = engine.StartStudy(1, 10);
     TEST_ASSERT(started, "Failed to start study");
     TEST_ASSERT(engine.GetState() == yanlv::TimerState::Studying, "State should be Studying");
+    TEST_ASSERT(engine.GetDefaultDuration() == 10, "Default duration should sync with last study duration");
 
     // 测试暂停
     bool paused = engine.Pause();
@@ -229,8 +243,16 @@ bool TestTimerEngineLifecycle() {
 
     // 验证提前结束有如实生成记录
     auto records = repo.GetRecords();
-    TEST_ASSERT(!records.empty(), "Aborted study should produce a record");
+    TEST_ASSERT(records.size() == 1, "Aborted study should produce 1 record");
     TEST_ASSERT(records[0].finishType == yanlv::FinishType::Aborted, "Record finish type should be Aborted");
+
+    // 测试取消学习（不应生成新记录，且保留默认时长）
+    TEST_ASSERT(engine.StartStudy(1, 1800), "Failed to start study for cancel test");
+    TEST_ASSERT(engine.CancelStudy(), "Failed to cancel study");
+    TEST_ASSERT(engine.GetState() == yanlv::TimerState::Idle, "State after cancel should be Idle");
+    TEST_ASSERT(engine.GetDefaultDuration() == 1800, "Default duration should stay 1800 after cancel");
+    records = repo.GetRecords();
+    TEST_ASSERT(records.size() == 1, "Canceled study must not produce a record");
 
     repo.Close();
     if (fs::exists("test_engine.db")) fs::remove("test_engine.db");
@@ -295,6 +317,24 @@ bool TestConfigPersistenceAndClockPosition() {
     TEST_ASSERT(cAfterPos.showRealTimeWhenIdle == false, "showRealTimeWhenIdle should remain false");
 
     repo.Close();
+
+    // 校验损坏或非法 settings 值不会导致 LoadConfig 崩溃
+    sqlite3* rawDb = nullptr;
+    TEST_ASSERT(sqlite3_open("test_config.db", &rawDb) == SQLITE_OK, "Failed to reopen raw test_config.db");
+    TEST_ASSERT(sqlite3_exec(rawDb,
+        "INSERT OR REPLACE INTO settings (key, value) VALUES "
+        "('last_duration', 'not_a_number'), ('clock_opacity', '999'), ('clock_font_size', 'bad');",
+        nullptr, nullptr, nullptr) == SQLITE_OK, "Failed to inject malformed settings");
+    sqlite3_close(rawDb);
+
+    TEST_ASSERT(repo.Initialize(testDb), "Failed to reinitialize repo after malformed settings");
+    yanlv::AppConfig cResilient;
+    TEST_ASSERT(repo.LoadConfig(cResilient), "LoadConfig should not crash on malformed settings");
+    TEST_ASSERT(cResilient.lastDurationSeconds == 25 * 60, "Invalid duration should keep default");
+    TEST_ASSERT(cResilient.clockOpacityPercent == 100, "Opacity should be clamped to 100");
+    TEST_ASSERT(cResilient.clockFontSize == 22, "Invalid font size should keep default");
+
+    repo.Close();
     if (fs::exists("test_config.db")) fs::remove("test_config.db");
     std::cout << "[PASS] Config Persistence and Independent Clock Position Saving passed!" << std::endl;
     return true;
@@ -303,10 +343,15 @@ bool TestConfigPersistenceAndClockPosition() {
 bool TestUpdaterLogic() {
     std::cout << "[RUN] Testing Updater Version Comparison and JSON Parsing..." << std::endl;
 
+    TEST_ASSERT(std::wstring(yanlv::Updater::GetCurrentVersion()) == L"v1.1.0", "Current version should match v1.1.0");
+
     // 1. 版本对比测试
     bool hasUpdate = false;
     TEST_ASSERT(yanlv::Updater::CompareVersions("v1.0.0", "v1.0.0", hasUpdate), "Compare same version failed");
     TEST_ASSERT(!hasUpdate, "Same version should have no update");
+
+    TEST_ASSERT(yanlv::Updater::CompareVersions("v1.1.0", "v1.1.0", hasUpdate), "Compare v1.1.0 same version failed");
+    TEST_ASSERT(!hasUpdate, "v1.1.0 vs v1.1.0 must not report update");
 
     TEST_ASSERT(yanlv::Updater::CompareVersions("v1.0.0", "v1.0.1", hasUpdate), "Compare patch version failed");
     TEST_ASSERT(hasUpdate, "v1.0.1 should trigger update from v1.0.0");
@@ -320,9 +365,9 @@ bool TestUpdaterLogic() {
     TEST_ASSERT(yanlv::Updater::CompareVersions("v1.2.0", "v1.1.9", hasUpdate), "Compare older version failed");
     TEST_ASSERT(!hasUpdate, "Older version should not trigger update");
 
-    // 2. JSON 提取测试
+    // 2. JSON 提取测试（含空格与转义斜杠）
     std::string sampleJson = 
-        "{\"tag_name\":\"v1.0.1\",\"name\":\"言律时钟 v1.0.1 发布\",\"html_url\":\"https://github.com/test/releases/tag/v1.0.1\",\"body\":\"Bug fixes\\nand improvements\"}";
+        "{\"tag_name\" : \"v1.0.1\",\"name\":\"言律时钟 v1.0.1 发布\",\"html_url\":\"https:\\/\\/github.com\\/test\\/releases\\/tag\\/v1.0.1\",\"body\":\"Bug fixes\\nand improvements\"}";
 
     std::string tag = yanlv::Updater::ExtractJsonString(sampleJson, "tag_name");
     TEST_ASSERT(tag == "v1.0.1", "Extract tag_name mismatch");

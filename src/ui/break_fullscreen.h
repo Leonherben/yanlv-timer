@@ -6,7 +6,12 @@
 #include <cstdint>
 #include <dshow.h>
 #include <mfapi.h>
+#if defined(__has_include) && __has_include(<mfmediaengine.h>)
+#define YANLV_HAS_MFMEDIAENGINE 1
 #include <mfmediaengine.h>
+#else
+#define YANLV_HAS_MFMEDIAENGINE 0
+#endif
 #include <d2d1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
@@ -52,6 +57,7 @@ private:
     ID2D1SolidColorBrush* m_brushPill = nullptr;
     ID2D1SolidColorBrush* m_brushText = nullptr;
     ID2D1SolidColorBrush* m_brushSkipBtn = nullptr;
+    ID2D1SolidColorBrush* m_brushGlow = nullptr;
     IDWriteTextFormat* m_textFormatTime = nullptr;
     IDWriteTextFormat* m_textFormatBtn = nullptr;
 
@@ -59,9 +65,11 @@ private:
     bool m_isHoveringSkip = false;
     D2D1_RECT_F m_skipBtnRect{};
 
+#if YANLV_HAS_MFMEDIAENGINE
     // Media Foundation 硬件加速视频播放
     IMFMediaEngine* m_mediaEngine = nullptr;
     IMFMediaEngineNotify* m_mediaNotify = nullptr;
+#endif
 
     // DirectShow 视频播放 (向下兼容回退)
     IGraphBuilder* m_graphBuilder = nullptr;
@@ -76,6 +84,8 @@ private:
     HWND m_hBtnSkipOverlay = nullptr;
     HWND m_hStaticTimeOverlay = nullptr;
     HFONT m_hOverlayFont = nullptr;
+    HFONT m_hOverlayBtnFont = nullptr;
+    HBRUSH m_hOverlayBgBrush = nullptr;
 };
 
 } // namespace yanlv

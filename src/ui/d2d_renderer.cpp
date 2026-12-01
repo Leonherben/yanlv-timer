@@ -1,8 +1,10 @@
 #include "src/ui/d2d_renderer.h"
 
+#ifdef _MSC_VER
 #pragma comment(lib, "d2d1.lib")
 #pragma comment(lib, "dwrite.lib")
 #pragma comment(lib, "windowscodecs.lib")
+#endif
 
 namespace yanlv {
 

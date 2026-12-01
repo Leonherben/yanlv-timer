@@ -1,30 +1,34 @@
 #include "src/utils/updater.h"
+#include "src/utils/win_utils.h"
 #include <winhttp.h>
 #include <shlobj.h>
 #include <shellapi.h>
+#include <atomic>
+#include <cctype>
 #include <thread>
 #include <vector>
 #include <algorithm>
 
+#define YANLV_STR2(x) #x
+#define YANLV_STR(x) YANLV_STR2(x)
+
+#ifdef YANLV_APP_VERSION_RAW
+#define YANLV_APP_VERSION YANLV_STR(YANLV_APP_VERSION_RAW)
+#else
+#define YANLV_APP_VERSION "v1.1.0"
+#endif
+
 namespace yanlv {
 
 namespace {
-const wchar_t* const VERSION_STRING = L"v1.1.0";
-const char* const GITHUB_REPO_HOST = "api.github.com";
 const wchar_t* const GITHUB_REPO_HOST_W = L"api.github.com";
 const wchar_t* const GITHUB_RELEASES_API_PATH = L"/repos/Leonherben/yanlv-timer/releases/latest";
-
-std::wstring Utf8ToWide(const std::string& str) {
-    if (str.empty()) return L"";
-    int sizeNeeded = MultiByteToWideChar(CP_UTF8, 0, str.c_str(), static_cast<int>(str.size()), nullptr, 0);
-    std::wstring wstr(sizeNeeded, 0);
-    MultiByteToWideChar(CP_UTF8, 0, str.c_str(), static_cast<int>(str.size()), &wstr[0], sizeNeeded);
-    return wstr;
-}
+std::atomic<bool> g_updateCheckRunning{false};
 } // namespace
 
 const wchar_t* Updater::GetCurrentVersion() {
-    return VERSION_STRING;
+    static const std::wstring version = utils::Utf8ToWide(YANLV_APP_VERSION);
+    return version.c_str();
 }
 
 bool Updater::CompareVersions(const std::string& currentVer, const std::string& latestVer, bool& outHasUpdate) {
@@ -79,22 +83,37 @@ bool Updater::CompareVersions(const std::string& currentVer, const std::string& 
 
 std::string Updater::ExtractJsonString(const std::string& json, const std::string& key) {
     std::string pattern = "\"" + key + "\"";
-    size_t keyPos = json.find(pattern);
-    if (keyPos == std::string::npos) return "";
+    size_t searchFrom = 0;
+    size_t colonPos = std::string::npos;
 
-    size_t colonPos = json.find(':', keyPos + pattern.size());
+    while (searchFrom < json.size()) {
+        size_t keyPos = json.find(pattern, searchFrom);
+        if (keyPos == std::string::npos) return "";
+
+        size_t pos = keyPos + pattern.size();
+        while (pos < json.size() && std::isspace(static_cast<unsigned char>(json[pos]))) {
+            ++pos;
+        }
+        if (pos < json.size() && json[pos] == ':') {
+            colonPos = pos;
+            break;
+        }
+        searchFrom = keyPos + pattern.size();
+    }
     if (colonPos == std::string::npos) return "";
 
-    size_t valStart = json.find('"', colonPos + 1);
-    if (valStart == std::string::npos) return "";
+    size_t valStart = colonPos + 1;
+    while (valStart < json.size() && std::isspace(static_cast<unsigned char>(json[valStart]))) {
+        ++valStart;
+    }
+    if (valStart >= json.size() || json[valStart] != '"') return "";
 
     std::string result;
     bool inEscape = false;
     for (size_t i = valStart + 1; i < json.size(); ++i) {
         char c = json[i];
         if (inEscape) {
-            if (c == '"') result += '"';
-            else if (c == '\\') result += '\\';
+            if (c == '"' || c == '\\' || c == '/') result += c;
             else if (c == 'n') result += '\n';
             else if (c == 'r') result += '\r';
             else if (c == 't') result += '\t';
@@ -220,13 +239,13 @@ UpdateInfo Updater::CheckForUpdatesSync() {
         return info;
     }
 
-    info.latestVersion = Utf8ToWide(tagStr);
-    info.releaseTitle = Utf8ToWide(nameStr.empty() ? tagStr : nameStr);
-    info.releaseNotes = Utf8ToWide(bodyStr);
-    info.releaseUrl = Utf8ToWide(urlStr.empty() ? "https://github.com/Leonherben/yanlv-timer/releases" : urlStr);
-    info.downloadUrl = Utf8ToWide(dlStr);
+    info.latestVersion = utils::Utf8ToWide(tagStr);
+    info.releaseTitle = utils::Utf8ToWide(nameStr.empty() ? tagStr : nameStr);
+    info.releaseNotes = utils::Utf8ToWide(bodyStr);
+    info.releaseUrl = utils::Utf8ToWide(urlStr.empty() ? "https://github.com/Leonherben/yanlv-timer/releases" : urlStr);
+    info.downloadUrl = utils::Utf8ToWide(dlStr);
 
-    std::string curVerUtf8 = "v1.0.1";
+    std::string curVerUtf8 = YANLV_APP_VERSION;
     bool hasNew = false;
     CompareVersions(curVerUtf8, tagStr, hasNew);
     info.hasUpdate = hasNew;
@@ -235,16 +254,25 @@ UpdateInfo Updater::CheckForUpdatesSync() {
 }
 
 void Updater::CheckForUpdatesAsync(HWND parentHwnd, bool silentIfLatest) {
-    std::thread([parentHwnd, silentIfLatest]() {
+    (void)parentHwnd;
+    if (g_updateCheckRunning.exchange(true)) {
+        return;
+    }
+
+    std::thread([silentIfLatest]() {
+        struct RunningReset {
+            ~RunningReset() { g_updateCheckRunning.store(false); }
+        } resetGuard;
+
         UpdateInfo info = CheckForUpdatesSync();
 
         if (!info.errorMessage.empty()) {
             if (!silentIfLatest) {
                 int res = MessageBoxW(
-                    parentHwnd,
+                    nullptr,
                     (L"检查更新失败：\n" + info.errorMessage + L"\n\n是否直接前往 GitHub 仓库主页查看最新动态？").c_str(),
                     L"检查更新 - 言律时钟",
-                    MB_YESNO | MB_ICONWARNING | MB_TOPMOST
+                    MB_YESNO | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND
                 );
                 if (res == IDYES) {
                     ShellExecuteW(nullptr, L"open", L"https://github.com/Leonherben/yanlv-timer/releases", nullptr, nullptr, SW_SHOWNORMAL);
@@ -272,10 +300,10 @@ void Updater::CheckForUpdatesAsync(HWND parentHwnd, bool silentIfLatest) {
             msg += L"是否立即前往 GitHub 下载最新版？";
 
             int res = MessageBoxW(
-                parentHwnd,
+                nullptr,
                 msg.c_str(),
                 L"发现新版本 - 言律时钟",
-                MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST
+                MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND
             );
 
             if (res == IDYES) {
@@ -287,10 +315,10 @@ void Updater::CheckForUpdatesAsync(HWND parentHwnd, bool silentIfLatest) {
                 msg += info.currentVersion;
                 msg += L")！\n无需更新。\n\n★ 数据安全保证：\n所有学习记录与个性化设置均独立保存在系统用户目录中，长期安全保留。";
                 MessageBoxW(
-                    parentHwnd,
+                    nullptr,
                     msg.c_str(),
                     L"检查更新 - 言律时钟",
-                    MB_OK | MB_ICONINFORMATION | MB_TOPMOST
+                    MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND
                 );
             }
         }
